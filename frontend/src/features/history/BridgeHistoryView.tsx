@@ -13,6 +13,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { usePlayerStore } from "@/stores/usePlayerStore";
+import { usePlayerFeatureStore } from "@/stores/usePlayerFeatureStore";
 import type { BridgeAsset, BridgeJob, Track } from "@/types/contracts";
 import {
   createBridgeJob,
@@ -22,7 +23,6 @@ import {
   listBridgeAssets,
   listBridgeJobs,
   resolveAssetUrl,
-  usePlayerFeatureStore,
 } from "@/features/player";
 
 interface BridgeHistoryViewProps {

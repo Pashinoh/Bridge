@@ -2,45 +2,15 @@ import type { ReactNode } from "react";
 import {
   Activity,
   Disc3,
-  History,
-  Home,
-  Library,
-  ListVideo,
   Moon,
-  Settings,
-  Sliders,
+  Settings as SettingsIcon,
   Sparkles,
   Sun,
 } from "lucide-react";
 import { PlayerRuntime } from "@/features/player";
 import { QueueDrawer } from "@/features/queue";
 import { useTheme } from "./ThemeProvider";
-
-export type AppRoute =
-  | "home"
-  | "library"
-  | "playlists"
-  | "studio"
-  | "inspector"
-  | "history"
-  | "settings";
-
-interface NavItem {
-  id: AppRoute;
-  label: string;
-  icon: typeof Home;
-  mobilePrimary?: boolean;
-}
-
-const NAV_ITEMS: NavItem[] = [
-  { id: "home", label: "Home", icon: Home, mobilePrimary: true },
-  { id: "library", label: "Library", icon: Library, mobilePrimary: true },
-  { id: "playlists", label: "Playlists", icon: ListVideo },
-  { id: "studio", label: "Bridge Studio", icon: Sliders, mobilePrimary: true },
-  { id: "inspector", label: "Inspector", icon: Activity },
-  { id: "history", label: "Bridge History", icon: History, mobilePrimary: true },
-  { id: "settings", label: "Settings", icon: Settings },
-];
+import { NAV_ITEMS, type AppRoute } from "./routeRegistry";
 
 interface AppShellProps {
   activeRoute: AppRoute;
@@ -108,15 +78,15 @@ export function AppShell({
         <nav className="space-y-1 flex-1">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
-            const active = activeRoute === item.id;
+            const isActive = activeRoute === item.id;
             return (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => onNavigate(item.id)}
-                aria-current={active ? "page" : undefined}
+                aria-current={isActive ? "page" : undefined}
                 className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 ${
-                  active
+                  isActive
                     ? "bg-rose-500/10 text-rose-600 dark:bg-rose-500/15 dark:text-rose-400 font-semibold"
                     : "text-neutral-600 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-900 hover:text-neutral-900 dark:hover:text-neutral-100"
                 }`}
@@ -168,7 +138,7 @@ export function AppShell({
             aria-label="Open Settings"
             className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-neutral-200 dark:border-neutral-800"
           >
-            <Settings className="h-4 w-4" />
+            <SettingsIcon className="h-4 w-4" />
           </button>
           <button
             type="button"
@@ -186,14 +156,15 @@ export function AppShell({
         {/* Compact mobile secondary tabs */}
         <div className="flex md:hidden gap-1.5 overflow-x-auto border-b border-neutral-200 dark:border-neutral-800 px-4 py-2">
           {NAV_ITEMS.map((item) => {
-            const active = activeRoute === item.id;
+            const isActive = activeRoute === item.id;
             return (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => onNavigate(item.id)}
+                aria-current={isActive ? "page" : undefined}
                 className={`shrink-0 rounded-full px-3 py-1 text-xs font-medium ${
-                  active
+                  isActive
                     ? "bg-neutral-900 text-white dark:bg-white dark:text-neutral-950"
                     : "bg-neutral-100 dark:bg-neutral-900 text-neutral-600 dark:text-neutral-400"
                 }`}

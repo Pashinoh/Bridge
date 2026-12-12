@@ -19,6 +19,7 @@ export async function listTracks(params?: {
 export async function uploadTrackAsset(
   file: File,
   metadata?: { title?: string; artist?: string; album?: string },
+  onProgress?: (loaded: number, total: number) => void,
 ): Promise<Track> {
   const form = new FormData();
   form.append("file", file);
@@ -29,6 +30,7 @@ export async function uploadTrackAsset(
   return apiFetch<Track>("/assets/upload", {
     method: "POST",
     body: form,
+    onUploadProgress: onProgress,
   });
 }
 

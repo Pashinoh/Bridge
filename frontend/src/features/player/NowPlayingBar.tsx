@@ -17,7 +17,8 @@ import { usePlayerStore } from "@/stores/usePlayerStore";
 import { BridgeStatusPill } from "./BridgeStatusPill";
 import { formatSeconds } from "./formatters";
 import { getHonestBridgeStatus } from "./playbackRules";
-import { playbackController, usePlayerFeatureStore } from "./playerController";
+import { playbackController } from "./playerController";
+import { usePlayerFeatureStore } from "@/stores/usePlayerFeatureStore";
 
 export function NowPlayingBar() {
   const {

@@ -79,8 +79,14 @@ export interface Track {
   analysis?: AudioAnalysisResult | null;
   is_favorite?: boolean;
   play_count?: number;
-  created_at?: string;
-  updated_at?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PlaylistTrackItem extends Track {
+  position: number;
+  is_favorite: boolean;
+  play_count: number;
 }
 
 export interface Playlist {
@@ -88,7 +94,7 @@ export interface Playlist {
   name: string;
   description: string;
   is_demo: boolean;
-  tracks: Track[];
+  tracks: PlaylistTrackItem[];
 }
 
 export interface GuestDemoResponse {
@@ -108,8 +114,8 @@ export interface AnalysisResponse {
 export interface TransitionPlanPayload {
   source_track_id: string;
   target_track_id: string;
-  source_asset_version?: string;
-  target_asset_version?: string;
+  source_asset_version: string;
+  target_asset_version: string;
   source_segment_ref?: string | null;
   target_segment_ref?: string | null;
   source_bpm: number | null;
@@ -124,7 +130,7 @@ export interface TransitionPlanPayload {
   style: BridgeStyle;
   instruments: string[];
   prompt: string;
-  generation_parameters?: Record<string, unknown>;
+  generation_parameters: Record<string, unknown>;
   planner_version: string;
 }
 
@@ -160,3 +166,29 @@ export interface BridgeJob {
   created_at: string;
   updated_at: string;
 }
+
+/**
+ * Compile-time guard: the backend always returns these fields, so they must never
+ * become optional in TypeScript. Fails `npm run build` if the contract drifts.
+ */
+type OptionalKeys<T> = {
+  [K in keyof T]-?: object extends Pick<T, K> ? K : never;
+}[keyof T];
+
+type Assert<T extends true> = T;
+
+export type TrackCreatedAtIsRequired = Assert<
+  "created_at" extends OptionalKeys<Track> ? false : true
+>;
+export type TrackUpdatedAtIsRequired = Assert<
+  "updated_at" extends OptionalKeys<Track> ? false : true
+>;
+export type PlanSourceAssetVersionIsRequired = Assert<
+  "source_asset_version" extends OptionalKeys<TransitionPlanPayload> ? false : true
+>;
+export type PlanTargetAssetVersionIsRequired = Assert<
+  "target_asset_version" extends OptionalKeys<TransitionPlanPayload> ? false : true
+>;
+export type PlanGenerationParametersIsRequired = Assert<
+  "generation_parameters" extends OptionalKeys<TransitionPlanPayload> ? false : true
+>;
