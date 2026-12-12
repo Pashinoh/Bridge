@@ -1556,7 +1556,7 @@ P7 Post-Hackday Completion
 skeleton, database foundation, and acceptance baseline before feature
 implementation.
 
-### P0-F: Repository and Environment
+### P0-F: Repository and Environment *(Infra & VPS Owner: Irfan)*
 
 - Create the monorepo structure:
   - `frontend/`
@@ -1630,7 +1630,7 @@ implementation.
 **Goal:** Build the core domains in parallel while keeping file ownership
 inside the work packages below.
 
-### P1-A: Audio Intelligence and Library
+### P1-A: Audio Intelligence and Library *(Owner: Open --- Arya / Yordan)*
 
 **Engine (`engine/analyzer.py`, `engine/planner.py`):**
 
@@ -1656,7 +1656,7 @@ inside the work packages below.
   `/api/v1/analysis/*` endpoints.
 - Implement Guest Demo playlist seeding and a read-only demo session.
 
-### P1-B: Hosted AI and Worker
+### P1-B: Hosted AI and Worker *(Owner: Irfan)*
 
 **Engine (`engine/ai_provider.py`, `engine/normalizer.py`):**
 
@@ -1676,7 +1676,7 @@ inside the work packages below.
   server-side `X-Worker-Secret` or stronger service authentication.
 - Configure production CORS, rate limiting, and temporary-file cleanup.
 
-### P1-C: MIDI Fallback and Job Orchestration
+### P1-C: MIDI Fallback and Job Orchestration *(Owner: Open --- Arya / Yordan)*
 
 **Engine (`engine/midi_fallback.py`):**
 
@@ -1779,7 +1779,7 @@ before feature teams build against them.
 **Goal:** Build the product surfaces in parallel against the frozen Phase
 2 API and Phase 3 frontend contracts.
 
-### P4-A: Home, Library, Playlists, and Guest Demo
+### P4-A: Home, Library, Playlists, and Guest Demo *(Owner: Open --- Arya / Yordan)*
 
 - Build Home with a clear demo route, recently played, recently added,
   favorites, and playlists.
@@ -1791,7 +1791,7 @@ before feature teams build against them.
   queue workflows.
 - Build the One-Click Guest Demo entry point without a complicated login.
 
-### P4-B: Player, Queue, and Bridge History
+### P4-B: Player, Queue, and Bridge History *(Owner: Open --- Arya / Yordan)*
 
 - Build the dual-deck Web Audio player using `AudioContext` and
   `GainNode` with an approximately 2-second micro-crossfade.
@@ -1805,7 +1805,7 @@ before feature teams build against them.
 - Build Bridge History with source pair, generator source, replay,
   regenerate, delete, and available date or status metadata.
 
-### P4-C: Bridge Studio and AI Transition Inspector
+### P4-C: Bridge Studio and AI Transition Inspector *(Owner: Irfan)*
 
 - Build the Bridge Studio pair selector, analysis summary, transition
   plan, duration, style, energy curve, and instrument controls.
@@ -1990,14 +1990,14 @@ Only three narrow interfaces connect the work packages:
 
 ## 14.12 Revised Phase Schedule
 
-| Time (WIB) | Phase | Parallel work packages | Exit gate |
-| :--- | :--- | :--- | :--- |
-| **13:30--14:15** | **P0: Foundation and Contracts** | Repository and infrastructure; audio intelligence contracts; bridge job and frontend-store contracts; demo and acceptance baseline. | Repository, environments, shared contracts, ownership, and health endpoints are ready. |
-| **14:15--16:45** | **P1: Engine and Backend** | P1-A audio intelligence and library; P1-B hosted AI and worker; P1-C MIDI fallback and job orchestration. | Upload-to-plan, hosted AI, and MIDI fallback paths are independently testable. |
-| **16:45--17:45** | **P2: Backend Integration** | Schema and router registration; upload-to-job flow; worker and fallback flow; cache and stale-job checks; Guest Demo seed; early deployment. | The public backend runs upload, analysis, generation, fallback, and demo paths. |
-| **17:45--20:15** | **P3--P4: Frontend and Product Features** | P3 shared client, store, UI primitives, shell, themes, and routes; P4-A library surfaces; P4-B player and queue; P4-C Studio and Inspector. | The complete Guest Demo-to-Player flow works and all product views consume real APIs. |
-| **20:15--21:30** | **P5: Integration and Hardening** | Playback rules; outage and fallback tests; audio quality and listening tests; security; mobile and accessibility; resource measurement. | The full demo flow passes without manual repair and worker failure cannot block playback. |
-| **21:30--22:30** | **P6: Demo and Submission** | Pre-warmed cache; public URL verification; README and submission notes; judge walkthrough; backup video; final submission. | Definition of Done is complete, public URL is stable, and submission is finished. |
+| Time (WIB) | Phase | Parallel work packages | Ownership | Exit gate |
+| :--- | :--- | :--- | :--- | :--- |
+| **13:30--14:15** | **P0: Foundation and Contracts** | Repository and infrastructure; audio intelligence contracts; bridge job and frontend-store contracts; demo and acceptance baseline. | **Irfan** (VPS/Infra & Repo Bootstrap); **Arya & Yordan** (Review/Sign-off Contracts) | Repository, environments, shared contracts, ownership, and health endpoints are ready. |
+| **14:15--16:45** | **P1: Engine and Backend** | P1-A audio intelligence and library; P1-B hosted AI and worker; P1-C MIDI fallback and job orchestration. | **Irfan** (`P1-B` + VPS); **Open** (`P1-A` & `P1-C` --- Arya / Yordan pilih) | Upload-to-plan, hosted AI, and MIDI fallback paths are independently testable. |
+| **16:45--17:45** | **P2: Backend Integration** | Schema and router registration; upload-to-job flow; worker and fallback flow; cache and stale-job checks; Guest Demo seed; early deployment. | **Irfan** (VPS 1 & VPS 2 Deploy, TLS, Worker Link); **All** (Router/DB integration) | The public backend runs upload, analysis, generation, fallback, and demo paths. |
+| **17:45--20:15** | **P3--P4: Frontend and Product Features** | P3 shared client, store, UI primitives, shell, themes, and routes; P4-A library surfaces; P4-B player and queue; P4-C Studio and Inspector. | **Irfan** (`P4-C`); **Open** (`P3`, `P4-A`, `P4-B` --- Arya / Yordan pilih) | The complete Guest Demo-to-Player flow works and all product views consume real APIs. |
+| **20:15--21:30** | **P5: Integration and Hardening** | Playback rules; outage and fallback tests; audio quality and listening tests; security; mobile and accessibility; resource measurement. | **Irfan** (VPS Outage/Fallback, RAM/Swap, CORS, Rate Limit); **Arya & Yordan** (Playback Rules, UI/Mobile, E2E) | The full demo flow passes without manual repair and worker failure cannot block playback. |
+| **21:30--22:30** | **P6: Demo and Submission** | Pre-warmed cache; public URL verification; README and submission notes; judge walkthrough; backup video; final submission. | **Irfan** (Pre-warmed Cache & Public URL Stability); **Arya & Yordan** (Walkthrough, Backup Video & Unstop Submit) | Definition of Done is complete, public URL is stable, and submission is finished. |
 
 ## 14.13 Scope Control
 
