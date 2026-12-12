@@ -1,4 +1,5 @@
-export const MICRO_CROSSFADE_SECONDS = 2.0;
+export const MICRO_CROSSFADE_SECONDS = 8.0;
+export const BRIDGE_TO_SONG_CROSSFADE_SECONDS = 3.0;
 
 export type DeckId = "A" | "B";
 
@@ -61,9 +62,11 @@ export class DualDeckAudioEngine {
 
       if (duration >= 6 && !audio.paused) {
         const remaining = duration - current;
+        const threshold =
+          deck.mode === "bridge" ? BRIDGE_TO_SONG_CROSSFADE_SECONDS : MICRO_CROSSFADE_SECONDS;
         if (
           remaining > 0 &&
-          remaining <= MICRO_CROSSFADE_SECONDS &&
+          remaining <= threshold &&
           this.endApproachingNotifiedForUrl !== deck.loadedUrl
         ) {
           this.endApproachingNotifiedForUrl = deck.loadedUrl;
@@ -251,6 +254,7 @@ export class DualDeckAudioEngine {
     nextMode: "song" | "bridge",
     fadeSeconds: number = MICRO_CROSSFADE_SECONDS,
     onFadeComplete?: () => void,
+    startTimeSeconds: number = 0,
   ): Promise<void> {
     if (this.disposed) return;
     this.clearFadeTimers();
@@ -263,6 +267,9 @@ export class DualDeckAudioEngine {
     if (outgoing.audio.paused || outgoing.audio.ended || fadeSeconds <= 0.1) {
       this.activeDeckId = incomingId;
       await this.playImmediate(nextUrl, nextMode);
+      if (startTimeSeconds > 0) {
+        incoming.audio.currentTime = startTimeSeconds;
+      }
       onFadeComplete?.();
       return;
     }
@@ -273,7 +280,20 @@ export class DualDeckAudioEngine {
       incoming.audio.src = nextUrl;
       incoming.loadedUrl = nextUrl;
     }
-    incoming.audio.currentTime = 0;
+    if (startTimeSeconds > 0 && incoming.audio.readyState < 1) {
+      await new Promise<void>((resolve) => {
+        const onMeta = () => {
+          incoming.audio.removeEventListener("loadedmetadata", onMeta);
+          resolve();
+        };
+        incoming.audio.addEventListener("loadedmetadata", onMeta);
+        window.setTimeout(() => {
+          incoming.audio.removeEventListener("loadedmetadata", onMeta);
+          resolve();
+        }, 1500);
+      });
+    }
+    incoming.audio.currentTime = Math.max(0, startTimeSeconds);
     this.setDeckGainImmediate(incoming, 0.001);
 
     // Switch logical active deck to incoming so timeline & controls target the new asset cleanly.
@@ -290,14 +310,20 @@ export class DualDeckAudioEngine {
     }
 
     if (hasGraph && this.audioCtx && outgoing.gainNode && incoming.gainNode) {
+      if (this.audioCtx.state === "suspended") {
+        await this.audioCtx.resume().catch(() => undefined);
+      }
       const now = this.audioCtx.currentTime;
       const steps = 32;
       const fadeOutCurve = new Float32Array(steps);
       const fadeInCurve = new Float32Array(steps);
+      const startGain = 0.04;
       for (let i = 0; i < steps; i += 1) {
-        const phase = (i / (steps - 1)) * (Math.PI / 2);
-        fadeOutCurve[i] = Math.cos(phase);
-        fadeInCurve[i] = Math.sin(phase);
+        const t = i / (steps - 1);
+        const phase = t * (Math.PI / 2);
+        // Song A stays gently audible beneath Song B for a few seconds, then fades smoothly out
+        fadeOutCurve[i] = Math.pow(1 - t, 2.0);
+        fadeInCurve[i] = startGain + (1 - startGain) * Math.pow(Math.sin(phase), 1.35);
       }
 
       outgoing.gainNode.gain.cancelScheduledValues(now);

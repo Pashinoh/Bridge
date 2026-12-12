@@ -6,4 +6,7 @@ pydantic==2.10.3
 pydantic-settings==2.6.1
 python-multipart==0.0.19
 httpx==0.28.1
+librosa==0.10.2.post1
+soundfile==0.12.1
+numpy<2.1
 pytest==8.3.4

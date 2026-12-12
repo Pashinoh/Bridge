@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import struct
 import subprocess
@@ -17,6 +18,7 @@ from engine.contracts import (
     NormalizedAudioResult,
     TransitionPlanPayload,
 )
+from engine.deepseek_composer import DeepSeekComposition, compose_with_deepseek
 from engine.normalizer import normalize_and_validate_audio
 
 DEFAULT_SOUNDFONT_CANDIDATES: tuple[Path, ...] = (
@@ -307,6 +309,34 @@ def build_midi_bytes(plan: TransitionPlanPayload) -> bytes:
     return header + b"".join(tracks)
 
 
+def build_midi_bytes_from_deepseek(composition: DeepSeekComposition) -> bytes:
+    """Serialize a DeepSeekComposition into SMF Format 1 MIDI bytes."""
+    bpm = max(40.0, min(220.0, float(composition.bpm)))
+    us_per_quarter = int(round(60_000_000.0 / bpm))
+    tempo_bytes = struct.pack(">I", us_per_quarter)[1:]
+    meta_events: list[tuple[int, int, bytes]] = [
+        (0, 0, b"\xFF\x58\x04\x04\x02\x18\x08"),
+        (0, 1, b"\xFF\x51\x03" + tempo_bytes),
+    ]
+    channel_events: dict[int, list[tuple[int, int, bytes]]] = {
+        0: [(0, 0, bytes([0xC0 | 0, composition.chords_program])), (0, 1, bytes([0xB0 | 0, 7, 96]))],
+        1: [(0, 0, bytes([0xC0 | 1, composition.pad_program])), (0, 1, bytes([0xB0 | 1, 7, 88]))],
+    }
+    for note in composition.notes:
+        ch = 0 if note.channel == 0 else 1
+        start_tick = max(0, int(round(note.start_beat * PPQN)))
+        dur_ticks = max(PPQN // 4, int(round(note.duration_beats * PPQN)))
+        channel_events[ch].append((start_tick, 2, bytes([0x90 | ch, note.pitch, note.velocity])))
+        channel_events[ch].append((start_tick + dur_ticks, 1, bytes([0x80 | ch, note.pitch, 0])))
+
+    tracks = [_build_track_chunk(meta_events)]
+    for ch in (0, 1):
+        tracks.append(_build_track_chunk(channel_events[ch]))
+
+    header = b"MThd" + struct.pack(">IHHH", 6, 1, len(tracks), PPQN)
+    return header + b"".join(tracks)
+
+
 def resolve_soundfont_path(soundfont_path: Path | None = None) -> Path:
     """Locate an installed .sf2 SoundFont or raise FileNotFoundError."""
     if soundfont_path is not None:
@@ -433,7 +463,19 @@ def render_midi_fallback(
         raise RuntimeError("fluidsynth binary is not installed or not in PATH.")
 
     resolved_sf2 = resolve_soundfont_path(soundfont_path)
-    midi_bytes = build_midi_bytes(plan)
+    if os.getenv("DEEPSEEK_API_KEY", "").strip():
+        try:
+            composition = compose_with_deepseek(
+                plan,
+                api_key=os.getenv("DEEPSEEK_API_KEY", "").strip(),
+                base_url=os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com").strip(),
+                model=os.getenv("DEEPSEEK_MODEL", "deepseek-chat").strip(),
+            )
+            midi_bytes = build_midi_bytes_from_deepseek(composition)
+        except Exception:
+            midi_bytes = build_midi_bytes(plan)
+    else:
+        midi_bytes = build_midi_bytes(plan)
 
     with tempfile.TemporaryDirectory(prefix="bridge_midi_") as tmp_dir:
         tmp_path = Path(tmp_dir)
