@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import math
+import shutil
 import struct
 import sys
 import wave
@@ -12,8 +13,8 @@ from urllib.parse import parse_qs, urlparse
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy import create_engine, inspect, select
+from sqlalchemy.orm import joinedload, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -24,8 +25,22 @@ from backend.core.config import Settings, get_settings
 from backend.db import get_db
 from backend.main import app
 from backend.models.bridge import ensure_bridge_tables
-from backend.models.library import ensure_library_tables
-from engine.analyzer import ANALYZER_LIBROSA_V1, analyze_segment, trim_boundary_segment
+from backend.models.library import (
+    AudioAnalysis,
+    Playlist,
+    PlaylistTrack,
+    Track,
+    TrackAsset,
+    ensure_library_tables,
+)
+from backend.services.library_service import run_or_reuse_track_analysis
+from engine.analyzer import (
+    ANALYZER_LIBROSA_V1,
+    ANALYZER_PCM_V1,
+    analyze_segment,
+    resolve_analyzer_version,
+    trim_boundary_segment,
+)
 from engine.contracts import (
     AudioAnalysisResult,
     AvailabilityStatus,
@@ -409,3 +424,266 @@ def test_transition_plan_uses_documented_fallbacks_for_incomplete_analysis() -> 
     assert plan.target_bpm is None
     assert plan.instruments == ["pad", "piano"]
     assert plan.generation_parameters["bridge_bpm"] == 120.0
+
+
+def test_ffmpeg_decode_path_uses_a_temporary_directory_and_cleans_it_up(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The FFmpeg fallback decodes through a temporary directory that is removed afterwards."""
+    import subprocess
+    import tempfile
+
+    import engine.analyzer as analyzer_module
+
+    decoded_source = tmp_path / "decoded-source.wav"
+    decoded_source.write_bytes(_make_wav_bytes(duration_seconds=2.0, amp=0.4))
+
+    real_run = subprocess.run
+    real_which = shutil.which
+
+    def fake_run(cmd, *args, **kwargs):
+        if isinstance(cmd, list) and cmd and str(cmd[0]).endswith("ffmpeg"):
+            Path(cmd[-1]).write_bytes(decoded_source.read_bytes())
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        return real_run(cmd, *args, **kwargs)
+
+    def fake_which(name, *args, **kwargs):
+        if name == "ffmpeg":
+            return "C:/fake/ffmpeg"
+        return real_which(name, *args, **kwargs)
+
+    monkeypatch.setattr(analyzer_module.subprocess, "run", fake_run)
+    monkeypatch.setattr(analyzer_module.shutil, "which", fake_which)
+
+    container = tmp_path / "sample.mp3"
+    container.write_bytes(b"ID3 fake container")
+
+    temp_root = Path(tempfile.gettempdir())
+    before = {p.name for p in temp_root.glob("bridge_pcm_*")}
+    analysis = analyze_segment(container, "track-ffmpeg", "v1")
+    after = {p.name for p in temp_root.glob("bridge_pcm_*")}
+
+    assert analysis.analyzer_version == ANALYZER_PCM_V1
+    assert analysis.availability == AvailabilityStatus.PARTIAL
+    assert analysis.energy_profile is not None
+    assert after == before
+
+
+def test_library_model_metadata_matches_contract() -> None:
+    """Library tables keep UUID keys, timestamps, foreign keys, relationships, and lookup indexes."""
+    models = (Track, TrackAsset, AudioAnalysis, Playlist, PlaylistTrack)
+    assert {model.__tablename__ for model in models} == {
+        "tracks",
+        "track_assets",
+        "audio_analyses",
+        "playlists",
+        "playlist_tracks",
+    }
+
+    for model in models:
+        primary_key = list(model.__table__.primary_key.columns)
+        assert len(primary_key) == 1
+        assert primary_key[0].name == "id"
+
+    assert {"created_at", "updated_at"} <= set(Track.__table__.columns.keys())
+    assert {"created_at", "updated_at"} <= set(Playlist.__table__.columns.keys())
+    assert "created_at" in AudioAnalysis.__table__.columns
+
+    foreign_keys = {
+        "track_assets": {str(fk.target_fullname) for fk in TrackAsset.__table__.foreign_keys},
+        "audio_analyses": {str(fk.target_fullname) for fk in AudioAnalysis.__table__.foreign_keys},
+        "playlist_tracks": {str(fk.target_fullname) for fk in PlaylistTrack.__table__.foreign_keys},
+    }
+    assert foreign_keys["track_assets"] == {"tracks.id"}
+    assert foreign_keys["audio_analyses"] == {"tracks.id"}
+    assert foreign_keys["playlist_tracks"] == {"playlists.id", "tracks.id"}
+
+    assert Track.assets.mapper.class_ is TrackAsset
+    assert Track.analyses.mapper.class_ is AudioAnalysis
+    assert Playlist.items.mapper.class_ is PlaylistTrack
+    assert PlaylistTrack.playlist.mapper.class_ is Playlist
+    assert PlaylistTrack.track.mapper.class_ is Track
+    assert "position" in str(Playlist.items.property.order_by)
+
+    analysis_indexes = {
+        tuple(column.name for column in index.columns)
+        for index in AudioAnalysis.__table__.indexes
+    }
+    assert ("track_id", "asset_version", "analyzer_version") in analysis_indexes
+    assert "track_id" in {column.name for column in TrackAsset.__table__.columns if column.index}
+    assert {"playlist_id", "track_id"} <= {
+        column.name for column in PlaylistTrack.__table__.columns if column.index
+    }
+
+
+def test_ensure_library_tables_is_idempotent_and_scoped(tmp_path: Path) -> None:
+    """The bootstrap creates only the library tables and a playlist reloads with ordered items."""
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    ensure_library_tables(engine)
+    ensure_library_tables(engine)
+
+    assert set(inspect(engine).get_table_names()) == {
+        "tracks",
+        "track_assets",
+        "audio_analyses",
+        "playlists",
+        "playlist_tracks",
+    }
+
+    SessionFactory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    with SessionFactory() as db:
+        track = Track(title="Ordered", artist="Artist", album="Album", duration_ms=1000)
+        db.add(track)
+        db.flush()
+        playlist = Playlist(name="Playlist")
+        db.add(playlist)
+        db.flush()
+        db.add(PlaylistTrack(playlist_id=playlist.id, track_id=track.id, position=0))
+        db.commit()
+
+    with SessionFactory() as db:
+        loaded = db.scalars(
+            select(Playlist).options(joinedload(Playlist.items).joinedload(PlaylistTrack.track))
+        ).unique().first()
+        assert loaded is not None
+        assert [item.position for item in loaded.items] == [0]
+        assert loaded.items[0].track.title == "Ordered"
+
+
+def test_playlist_stores_and_reorders_ordered_membership(tmp_path: Path) -> None:
+    """A playlist keeps the submitted track order and can be reordered."""
+    wav_bytes = _make_wav_bytes(duration_seconds=1.0)
+
+    try:
+        with _make_full_test_client(tmp_path) as client:
+            first = client.post(
+                "/api/v1/assets/upload",
+                files={"file": ("One.wav", wav_bytes, "audio/wav")},
+            )
+            second = client.post(
+                "/api/v1/assets/upload",
+                files={"file": ("Two.wav", wav_bytes, "audio/wav")},
+            )
+            assert first.status_code == 201
+            assert second.status_code == 201
+            first_id = first.json()["id"]
+            second_id = second.json()["id"]
+
+            created = client.post(
+                "/api/v1/library/playlists",
+                json={"name": "Ordered", "track_ids": [first_id, second_id]},
+            )
+            assert created.status_code == 201
+            body = created.json()
+            assert [item["id"] for item in body["tracks"]] == [first_id, second_id]
+            assert [item["position"] for item in body["tracks"]] == [0, 1]
+
+            reordered = client.patch(
+                f"/api/v1/library/playlists/{body['id']}",
+                json={"track_ids": [second_id, first_id]},
+            )
+            assert reordered.status_code == 200
+            assert [item["id"] for item in reordered.json()["tracks"]] == [second_id, first_id]
+            assert [item["position"] for item in reordered.json()["tracks"]] == [0, 1]
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_playlist_request_schemas_reject_invalid_payloads(tmp_path: Path) -> None:
+    """Playlist requests require a name and valid track identifiers."""
+    try:
+        with _make_full_test_client(tmp_path) as client:
+            assert client.post("/api/v1/library/playlists", json={"track_ids": []}).status_code == 422
+            assert client.post(
+                "/api/v1/library/playlists", json={"name": "", "track_ids": []}
+            ).status_code == 422
+            assert client.post(
+                "/api/v1/library/playlists",
+                json={"name": "Invalid", "track_ids": ["not-a-uuid"]},
+            ).status_code == 422
+
+            created = client.post(
+                "/api/v1/library/playlists", json={"name": "Valid", "track_ids": []}
+            )
+            assert created.status_code == 201
+            assert created.json()["tracks"] == []
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_analysis_cache_is_keyed_by_analyzer_version(tmp_path: Path) -> None:
+    """The same asset produces a new analysis row when the analyzer version changes."""
+    engine = create_engine(
+        "sqlite+pysqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    ensure_library_tables(engine)
+    SessionFactory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    cfg = Settings(
+        storage_root=tmp_path,
+        worker_base_url="http://127.0.0.1:19999",
+        worker_health_timeout_seconds=0.2,
+        ai_provider_api_key="",
+        signed_url_secret="test_signed_secret_123",
+        soundfont_path=tmp_path / "missing.sf2",
+    )
+
+    source = tmp_path / "source.wav"
+    source.write_bytes(_make_wav_bytes(duration_seconds=1.0))
+
+    with SessionFactory() as db:
+        track = Track(title="Cached", artist="Artist", album="Album", duration_ms=1000)
+        db.add(track)
+        db.flush()
+        asset = TrackAsset(
+            track_id=track.id,
+            storage_path="source.wav",
+            mime_type="audio/wav",
+            file_size=source.stat().st_size,
+            checksum="abcdef0123456789",
+            sample_rate=44100,
+            channels=2,
+        )
+        db.add(asset)
+        db.commit()
+
+        expected_version = resolve_analyzer_version(source)
+        first = run_or_reuse_track_analysis(db, track, asset, cfg, analyzer_version=expected_version)
+        reused = run_or_reuse_track_analysis(db, track, asset, cfg, analyzer_version=expected_version)
+        missed = run_or_reuse_track_analysis(db, track, asset, cfg, analyzer_version="other-v1")
+
+        assert reused.id == first.id
+        assert missed.id != first.id
+
+
+def test_analysis_is_retrievable_by_id_and_by_track(tmp_path: Path) -> None:
+    """A stored analysis can be fetched by its own id and through its track."""
+    wav_bytes = _make_wav_bytes(duration_seconds=1.0)
+
+    try:
+        with _make_full_test_client(tmp_path) as client:
+            up = client.post(
+                "/api/v1/assets/upload",
+                files={"file": ("Retrievable.wav", wav_bytes, "audio/wav")},
+            )
+            assert up.status_code == 201
+            track_id = up.json()["id"]
+
+            created = client.post("/api/v1/analysis", json={"track_id": track_id})
+            assert created.status_code == 200
+            analysis_id = created.json()["id"]
+
+            by_id = client.get(f"/api/v1/analysis/{analysis_id}")
+            assert by_id.status_code == 200
+            assert by_id.json()["id"] == analysis_id
+
+            by_track = client.get(f"/api/v1/analysis/track/{track_id}")
+            assert by_track.status_code == 200
+            assert by_track.json()["id"] == analysis_id
+
+            missing = client.get("/api/v1/analysis/00000000-0000-0000-0000-000000000000")
+            assert missing.status_code == 404
+    finally:
+        app.dependency_overrides.clear()
