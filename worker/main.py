@@ -1,8 +1,10 @@
-"""VPS 2 Trial Worker HTTP service (/health, /jobs/execute, /jobs/{job_id}/cancel)."""
+"""VPS 2 Trial Worker HTTP service (/health, /jobs/run, /jobs/execute, /jobs/{job_id}/cancel)."""
 
 from __future__ import annotations
 
+import asyncio
 import hmac
+import logging
 import shutil
 from uuid import UUID
 
@@ -13,8 +15,11 @@ from engine.contracts import TransitionPlanPayload
 from worker.config import WorkerSettings, get_worker_settings
 from worker.runner import WorkerExecutionError, WorkerJobRunner
 
+logger = logging.getLogger("bridge.worker")
+
 app = FastAPI(title="Bridge Trial Worker", version="0.1.0")
 _runner: WorkerJobRunner | None = None
+_background_tasks: set[asyncio.Task[None]] = set()
 
 
 def get_runner(settings: WorkerSettings = Depends(get_worker_settings)) -> WorkerJobRunner:
@@ -57,12 +62,41 @@ def health(settings: WorkerSettings = Depends(get_worker_settings)) -> dict[str,
     }
 
 
+@app.post(
+    "/jobs/run",
+    status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(verify_worker_secret)],
+)
+async def run_job_async(
+    payload: WorkerExecuteRequest,
+    runner: WorkerJobRunner = Depends(get_runner),
+) -> dict[str, str]:
+    """Accept a Bridge generation job asynchronously (202) as expected by VPS 1 orchestrator."""
+
+    async def _run_in_background() -> None:
+        try:
+            await runner.execute_job(
+                job_id=payload.job_id,
+                plan=payload.plan,
+                upload_url=payload.upload_url,
+                source_segment_url=payload.source_segment_url,
+                target_segment_url=payload.target_segment_url,
+            )
+        except Exception as exc:
+            logger.warning("Background worker job %s failed: %s", payload.job_id, exc)
+
+    task = asyncio.create_task(_run_in_background())
+    _background_tasks.add(task)
+    task.add_done_callback(_background_tasks.discard)
+    return {"job_id": str(payload.job_id), "status": "accepted"}
+
+
 @app.post("/jobs/execute", dependencies=[Depends(verify_worker_secret)])
 async def execute_job(
     payload: WorkerExecuteRequest,
     runner: WorkerJobRunner = Depends(get_runner),
 ) -> dict:
-    """Execute a Bridge generation job and upload normalized audio to VPS 1."""
+    """Execute a Bridge generation job synchronously and upload normalized audio to VPS 1."""
     try:
         return await runner.execute_job(
             job_id=payload.job_id,
