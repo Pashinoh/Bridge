@@ -12,12 +12,12 @@ import {
   X,
 } from "lucide-react";
 import { usePlayerStore } from "@/stores/usePlayerStore";
+import { usePlayerFeatureStore } from "@/stores/usePlayerFeatureStore";
 import {
   BridgeStatusPill,
   formatDurationMs,
   getHonestBridgeStatus,
   playbackController,
-  usePlayerFeatureStore,
 } from "@/features/player";
 
 export function QueueDrawer() {

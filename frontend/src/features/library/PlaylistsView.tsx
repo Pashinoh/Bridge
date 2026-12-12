@@ -1,10 +1,12 @@
-import { useState } from "react";
+import { useState, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ListPlus, ListVideo, Pencil, Play, Plus, Save, Trash2 } from "lucide-react";
 import { usePlayerStore } from "@/stores/usePlayerStore";
 import { playbackController } from "@/features/player";
 import type { Playlist } from "@/types/contracts";
 import { createPlaylist, deletePlaylist, listPlaylists, updatePlaylist } from "./libraryApi";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { DataState } from "@/components/ui/data-state";
 
 export function PlaylistsView() {
   const queryClient = useQueryClient();
@@ -12,6 +14,9 @@ export function PlaylistsView() {
   const [newName, setNewName] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState("");
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const deleteButtonRef = useRef<HTMLButtonElement | null>(null);
 
   const playlistsQuery = useQuery({
     queryKey: ["library-playlists"],
@@ -27,7 +32,11 @@ export function PlaylistsView() {
       }),
     onSuccess: () => {
       setNewName("");
+      setActionError(null);
       void queryClient.invalidateQueries({ queryKey: ["library-playlists"] });
+    },
+    onError: (err) => {
+      setActionError(err instanceof Error ? err.message : "Could not create the playlist.");
     },
   });
 
@@ -35,14 +44,24 @@ export function PlaylistsView() {
     mutationFn: ({ id, name }: { id: string; name: string }) => updatePlaylist(id, { name }),
     onSuccess: () => {
       setEditingId(null);
+      setActionError(null);
       void queryClient.invalidateQueries({ queryKey: ["library-playlists"] });
+    },
+    onError: (err) => {
+      setActionError(err instanceof Error ? err.message : "Could not rename the playlist.");
     },
   });
 
   const deleteMutation = useMutation({
     mutationFn: (id: string) => deletePlaylist(id),
     onSuccess: () => {
+      setConfirmDeleteId(null);
+      setActionError(null);
       void queryClient.invalidateQueries({ queryKey: ["library-playlists"] });
+    },
+    onError: (err) => {
+      setConfirmDeleteId(null);
+      setActionError(err instanceof Error ? err.message : "Could not delete the playlist.");
     },
   });
 
@@ -53,9 +72,11 @@ export function PlaylistsView() {
   };
 
   const playlists = playlistsQuery.data ?? [];
+  const playlistToDelete = confirmDeleteId ? playlists.find((pl) => pl.id === confirmDeleteId) : undefined;
 
   return (
-    <section className="mx-auto w-full max-w-5xl space-y-6 p-4 md:p-8">
+    <>
+      <section className="mx-auto w-full max-w-5xl space-y-6 p-4 md:p-8">
       <header className="space-y-1">
         <div className="flex items-center gap-2">
           <ListVideo className="h-5 w-5 text-rose-500" />
@@ -108,6 +129,12 @@ export function PlaylistsView() {
         </button>
       </form>
 
+      {actionError && (
+        <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-700 dark:text-rose-300">
+          {actionError}
+        </div>
+      )}
+
       {/* Playlist Cards */}
       {playlistsQuery.isLoading ? (
         <div className="space-y-3">
@@ -115,6 +142,21 @@ export function PlaylistsView() {
             <div key={i} className="h-24 animate-pulse rounded-2xl bg-neutral-200/70 dark:bg-neutral-900" />
           ))}
         </div>
+      ) : playlistsQuery.isError ? (
+        <DataState
+          kind="error"
+          title="Could not load playlists."
+          action={
+            <button
+              type="button"
+              onClick={() => void playlistsQuery.refetch()}
+              className="rounded-xl bg-rose-500 px-4 py-2 text-xs font-semibold text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
+            >
+              Retry
+            </button>
+          }
+          label="Playlists error"
+        />
       ) : playlists.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-neutral-300 dark:border-neutral-800 p-8 text-center text-xs text-neutral-500">
           No playlists yet.
@@ -133,7 +175,8 @@ export function PlaylistsView() {
                       type="text"
                       value={editingName}
                       onChange={(e) => setEditingName(e.target.value)}
-                      className="rounded-lg border border-neutral-300 dark:border-neutral-700 bg-transparent px-2.5 py-1 text-sm"
+                      aria-label={`Rename ${pl.name}`}
+                      className="rounded-lg border border-neutral-300 dark:border-neutral-700 bg-transparent px-2.5 py-1 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
                     />
                     <button
                       type="button"
@@ -197,7 +240,11 @@ export function PlaylistsView() {
 
                 <button
                   type="button"
-                  onClick={() => deleteMutation.mutate(pl.id)}
+                  onClick={(e) => {
+                    deleteButtonRef.current = e.currentTarget as HTMLButtonElement;
+                    setActionError(null);
+                    setConfirmDeleteId(pl.id);
+                  }}
                   aria-label={`Delete ${pl.name}`}
                   className="h-9 w-9 inline-flex items-center justify-center rounded-xl border border-neutral-300 dark:border-neutral-700 text-neutral-500 hover:bg-rose-500/10 hover:text-rose-500"
                 >
@@ -209,5 +256,21 @@ export function PlaylistsView() {
         </div>
       )}
     </section>
+
+    {confirmDeleteId && playlistToDelete && (
+      <ConfirmDialog
+        open
+        triggerRef={deleteButtonRef}
+        title="Delete playlist"
+        description={`Delete “${playlistToDelete.name}”? This cannot be undone.`}
+        confirmLabel="Delete"
+        cancelLabel="Cancel"
+        onConfirm={() => {
+          deleteMutation.mutate(confirmDeleteId);
+        }}
+        onCancel={() => setConfirmDeleteId(null)}
+      />
+    )}
+    </>
   );
 }

@@ -34,7 +34,11 @@ from backend.schemas.library import (
 )
 from backend.services.orchestrator import compute_plan_cache_hash
 from backend.services.storage import resolve_storage_path, sign_asset_download_url
-from engine.analyzer import analyze_segment
+from engine.analyzer import (
+    ANALYZER_METADATA_V1,
+    analyze_segment,
+    resolve_analyzer_version,
+)
 from engine.contracts import (
     AudioAnalysisResult,
     AudioSegmentMetadata,
@@ -144,6 +148,80 @@ def track_to_response(track: Track) -> TrackExtendedResponse:
     )
 
 
+def read_demo_playlist(db: Session, settings: Settings) -> GuestDemoResponse | None:
+    """Read-only helper to load a valid demo playlist for the public GET endpoint.
+
+    Validates that the demo playlist exists, all tracks have assets, and files exist on disk.
+    Must not be used for seeding or mutation. Returns None if demo is unavailable.
+    """
+    cfg = settings
+    ensure_library_tables(db.get_bind())
+    ensure_bridge_tables(db.get_bind())
+
+    demo_playlist = db.scalars(
+        select(Playlist)
+        .options(
+            joinedload(Playlist.items)
+            .joinedload(PlaylistTrack.track)
+            .options(joinedload(Track.assets), joinedload(Track.analyses)),
+        )
+        .where(Playlist.is_demo.is_(True))
+        .order_by(desc(Playlist.created_at))
+        .limit(1)
+    ).first()
+
+    if demo_playlist is None:
+        return None
+
+    tracks_out: list[TrackExtendedResponse] = []
+    valid_files = True
+
+    for item in sorted(demo_playlist.items, key=lambda x: x.position):
+        track = item.track
+        if track is None or not track.assets:
+            valid_files = False
+            break
+        asset_path = resolve_storage_path(cfg.storage_root, track.assets[0].storage_path)
+        if not asset_path.is_file():
+            valid_files = False
+            break
+        tracks_out.append(track_to_response(track))
+
+    if not valid_files:
+        return None
+
+    # Count pre-warmed transition pairs (including last->first wrap-around)
+    track_ids = [t.id for t in tracks_out if t.id is not None]
+    ready_pairs: set[tuple[uuid.UUID, uuid.UUID]] = set()
+    if track_ids:
+        for asset in db.scalars(
+            select(BridgeAsset).where(BridgeAsset.source_track_id.in_(track_ids))
+        ).all():
+            if asset.target_track_id is None:
+                continue
+            try:
+                if resolve_storage_path(cfg.storage_root, asset.storage_path).is_file():
+                    ready_pairs.add((asset.source_track_id, asset.target_track_id))
+            except ValueError:
+                continue
+
+    pair_count = 0
+    for idx in range(len(tracks_out)):
+        a = tracks_out[idx]
+        b = tracks_out[(idx + 1) % len(tracks_out)]
+        if a.id is None or b.id is None:
+            continue
+        if (a.id, b.id) in ready_pairs:
+            pair_count += 1
+
+    return GuestDemoResponse(
+        playlist_id=demo_playlist.id,
+        name=demo_playlist.name,
+        tracks=tracks_out,
+        prewarmed_pairs=pair_count,
+    )
+
+
 def persist_analysis_result(
     db: Session,
     track_id: uuid.UUID,
@@ -216,15 +294,28 @@ def run_or_reuse_track_analysis(
     settings: Settings,
     *,
     force: bool = False,
+    analyzer_version: str | None = None,
 ) -> AudioAnalysis:
-    """Return cached AudioAnalysis matching asset checksum or run analyzer safely."""
+    """Return cached AudioAnalysis matching track ID, asset version, and analyzer version.
+
+    The analyzer_version is resolved at runtime based on the asset's file path availability
+    (Librosa > WAV PCM > FFmpeg PCM > metadata-only). Use an explicit override only when
+    forcing a specific analyzer version.
+    """
     asset_version = asset.checksum[:16] if asset.checksum else "v1"
+    file_path = resolve_storage_path(settings.storage_root, asset.storage_path)
+
+    # Resolve the analyzer version that will actually be used for this asset
+    if analyzer_version is None:
+        analyzer_version = resolve_analyzer_version(file_path if file_path.is_file() else None)
+
     if not force:
         cached = db.scalars(
             select(AudioAnalysis)
             .where(
                 AudioAnalysis.track_id == track.id,
                 AudioAnalysis.asset_version == asset_version,
+                AudioAnalysis.analyzer_version == analyzer_version,
             )
             .order_by(desc(AudioAnalysis.created_at))
             .limit(1)
@@ -234,7 +325,6 @@ def run_or_reuse_track_analysis(
 
     result = _try_remote_worker_analysis(track.id, asset, asset_version, settings)
     if result is None:
-        file_path = resolve_storage_path(settings.storage_root, asset.storage_path)
         result = analyze_segment(file_path, str(track.id), asset_version)
 
     row = persist_analysis_result(db, track.id, result)
@@ -417,7 +507,6 @@ def ensure_demo_seeded(
     existing_demo = db.scalars(
         select(Playlist)
         .options(joinedload(Playlist.items).joinedload(PlaylistTrack.track).joinedload(Track.assets))
-        .options(joinedload(Playlist.items).joinedload(PlaylistTrack.track).joinedload(Track.analyses))
         .where(Playlist.is_demo.is_(True))
         .order_by(desc(Playlist.created_at))
         .limit(1)
@@ -521,7 +610,7 @@ def ensure_demo_seeded(
         analysis_contract = AudioAnalysisResult(
             track_id=str(track.id),
             asset_version=checksum[:16],
-            analyzer_version="demo-verified-v1",
+            analyzer_version=ANALYZER_METADATA_V1,  # demo values come from the synthesis spec
             availability=AvailabilityStatus.AVAILABLE,
             bpm=float(spec["bpm"]),
             bpm_confidence=0.98,
@@ -537,8 +626,8 @@ def ensure_demo_seeded(
                     for step in range(8)
                 ],
             ),
-            intro_segment=AudioSegmentMetadata(segment_type="intro", start_ms=0, end_ms=15000, duration_ms=15000),
-            outro_segment=AudioSegmentMetadata(segment_type="outro", start_ms=9000, end_ms=24000, duration_ms=15000),
+            intro_segment=_build_segment_metadata_for_demo("intro", 0, 15000),
+            outro_segment=_build_segment_metadata_for_demo("outro", 9000, 24000),
         )
         persist_analysis_result(db, track.id, analysis_contract)
 
@@ -655,4 +744,19 @@ def ensure_demo_seeded(
         name=playlist.name,
         tracks=refreshed_tracks,
         prewarmed_pairs=prewarmed,
+    )
+
+
+def _build_segment_metadata_for_demo(
+    segment_type: str,
+    start_ms: int,
+    end_ms: int,
+) -> AudioSegmentMetadata:
+    """Build AudioSegmentMetadata for demo tracks (no silence detection needed - pre-generated)."""
+    return AudioSegmentMetadata(
+        segment_type=segment_type,
+        start_ms=start_ms,
+        end_ms=end_ms,
+        duration_ms=max(0, end_ms - start_ms),
+        silence_trimmed=False,
     )
