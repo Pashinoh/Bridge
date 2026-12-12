@@ -1,14 +1,16 @@
-import { useMemo, useState } from "react";
+import { useMemo, useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Moon, Settings as SettingsIcon, Sun } from "lucide-react";
-import { AppShell, ThemeProvider, type AppRoute, useTheme } from "@/components/layout";
+import { AppShell, ThemeProvider, useTheme, type AppRoute, parseRouteFromUrl, navigateTo } from "@/components/layout";
 import { HomeView, fetchGuestDemo } from "@/features/demo";
 import { BridgeHistoryView } from "@/features/history";
 import { TransitionInspector } from "@/features/inspector";
 import { LibraryView, PlaylistsView, listTracks } from "@/features/library";
-import { playbackController, usePlayerFeatureStore } from "@/features/player";
-import { BridgeStudio } from "@/features/studio";
+import { playbackController } from "@/features/player";
+import { FullScreenNowPlaying } from "@/features/player/FullScreenNowPlaying";
 import { usePlayerStore } from "@/stores/usePlayerStore";
+import { usePlayerFeatureStore } from "@/stores/usePlayerFeatureStore";
+import { BridgeStudio } from "@/features/studio";
 import type { Track } from "@/types/contracts";
 
 function SettingsView() {
@@ -91,10 +93,32 @@ function SettingsView() {
   );
 }
 
+function PlayerView() {
+  return (
+    <div className="mx-auto w-full max-w-5xl p-4 md:p-8">
+      <FullScreenNowPlaying />
+    </div>
+  );
+}
+
 export function App() {
   const queryClient = useQueryClient();
-  const [route, setRoute] = useState<AppRoute>("home");
+  const [route, setRoute] = useState<AppRoute>(() => parseRouteFromUrl(window.location.pathname));
   const [demoError, setDemoError] = useState<string | null>(null);
+
+  // Sync with browser history changes
+  useEffect(() => {
+    const handlePopState = () => {
+      setRoute(parseRouteFromUrl(window.location.pathname));
+    };
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, []);
+
+  const navigate = (newRoute: AppRoute) => {
+    navigateTo(newRoute);
+    setRoute(newRoute);
+  };
 
   const tracksQuery = useQuery({
     queryKey: ["library-tracks", { sort: "recent" }],
@@ -108,7 +132,7 @@ export function App() {
       if (demo.tracks.length > 0) {
         const alreadyOnFirstTrack = usePlayerStore.getState().currentTrack?.id === demo.tracks[0]?.id;
         usePlayerStore.getState().setQueue(demo.tracks, 0);
-        if (alreadyOnFirstTrack && demo.tracks[0]) {
+        if (!alreadyOnFirstTrack && demo.tracks[0]) {
           playbackController.activateTrackImmediately(demo.tracks[0]);
         }
       }
@@ -118,7 +142,7 @@ export function App() {
       void queryClient.invalidateQueries({ queryKey: ["bridge-history-jobs"] });
     },
     onError: (err) => {
-      setDemoError(err instanceof Error ? err.message : "Could not start Guest Demo.");
+      setDemoError(err instanceof Error ? err.message : "Could not start the Guest Demo.");
     },
   });
 
@@ -134,7 +158,7 @@ export function App() {
     <ThemeProvider>
       <AppShell
         activeRoute={route}
-        onNavigate={setRoute}
+        onNavigate={navigate}
         onStartDemo={() => demoMutation.mutate()}
         isStartingDemo={demoMutation.isPending}
       >
@@ -143,12 +167,22 @@ export function App() {
             onStartDemo={() => demoMutation.mutate()}
             isStartingDemo={demoMutation.isPending}
             demoBannerError={demoError}
-            onNavigateToLibrary={() => setRoute("library")}
-            onNavigateToPlaylists={() => setRoute("playlists")}
+            onNavigateToLibrary={() => navigate("library")}
+            onNavigateToPlaylists={() => navigate("playlists")}
           />
         )}
         {route === "library" && <LibraryView />}
         {route === "playlists" && <PlaylistsView />}
+        {route === "demo" && (
+          <HomeView
+            onStartDemo={() => demoMutation.mutate()}
+            isStartingDemo={demoMutation.isPending}
+            demoBannerError={demoError}
+            onNavigateToLibrary={() => navigate("library")}
+            onNavigateToPlaylists={() => navigate("playlists")}
+          />
+        )}
+        {route === "player" && <PlayerView />}
         {route === "studio" && (
           <div className="mx-auto w-full max-w-5xl p-4 md:p-8">
             <BridgeStudio availableTracks={tracksQuery.data ?? []} />

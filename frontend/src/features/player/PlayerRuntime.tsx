@@ -1,7 +1,8 @@
 import { useEffect } from "react";
 import { FullScreenNowPlaying } from "./FullScreenNowPlaying";
 import { NowPlayingBar } from "./NowPlayingBar";
-import { playbackController, usePlayerFeatureStore } from "./playerController";
+import { playbackController } from "./playerController";
+import { usePlayerFeatureStore } from "@/stores/usePlayerFeatureStore";
 
 /**
  * Mounts the persistent Dual-Deck Web Audio runtime, global keyboard shortcuts,

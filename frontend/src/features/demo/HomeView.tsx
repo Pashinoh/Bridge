@@ -1,9 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { Disc3, Heart, ListPlus, Play, Sparkles, Waves } from "lucide-react";
 import { usePlayerStore } from "@/stores/usePlayerStore";
-import { formatDurationMs, playbackController, usePlayerFeatureStore } from "@/features/player";
+import { formatDurationMs, playbackController } from "@/features/player";
+import { usePlayerFeatureStore } from "@/stores/usePlayerFeatureStore";
 import { listPlaylists, listTracks } from "@/features/library/libraryApi";
 import type { Playlist, Track } from "@/types/contracts";
+import { DataState } from "@/components/ui/data-state";
 
 interface HomeViewProps {
   onStartDemo: () => void;
@@ -11,6 +13,30 @@ interface HomeViewProps {
   demoBannerError?: string | null;
   onNavigateToLibrary: () => void;
   onNavigateToPlaylists: () => void;
+}
+
+/**
+ * Turn the raw demo error (often a JSON body like {"detail": "..."}) into a
+ * plain, actionable, human-readable message.
+ */
+function humanizeDemoError(message: string | null): string {
+  if (!message) return "";
+  try {
+    const parsed = JSON.parse(message);
+    const detail = parsed?.detail;
+    if (typeof detail === "string" && detail.length > 0) {
+      if (
+        detail.includes("not been provisioned") ||
+        detail.includes("not provisioned")
+      ) {
+        return "Guest Demo isn't provisioned on this server yet. Ask an operator to seed it.";
+      }
+      return detail;
+    }
+  } catch {
+    // Not JSON; fall through to show the raw message.
+  }
+  return message;
 }
 
 export function HomeView({
@@ -64,7 +90,7 @@ export function HomeView({
 
           {demoBannerError && (
             <p className="text-xs font-medium text-rose-600 dark:text-rose-400">
-              {demoBannerError}
+              {humanizeDemoError(demoBannerError)}
             </p>
           )}
 
@@ -145,6 +171,21 @@ export function HomeView({
               />
             ))}
           </div>
+        ) : playlistsQuery.isError ? (
+          <DataState
+            kind="error"
+            title="Could not load playlists."
+            action={
+              <button
+                type="button"
+                onClick={() => void playlistsQuery.refetch()}
+                className="rounded-xl bg-rose-500 px-4 py-2 text-xs font-semibold text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
+              >
+                Retry
+              </button>
+            }
+            label="Playlists error"
+          />
         ) : playlists.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-neutral-300 dark:border-neutral-800 p-6 text-center text-xs text-neutral-500">
             No playlists yet. Click <strong>Start Guest Demo</strong> above or save a queue in Playlists.
@@ -221,7 +262,28 @@ export function HomeView({
       <div className="grid gap-6 lg:grid-cols-2">
         <section className="space-y-3">
           <h2 className="text-lg font-bold tracking-tight">Recently Added</h2>
-          {tracks.length === 0 ? (
+          {tracksQuery.isLoading ? (
+            <div className="space-y-2.5">
+              {[0, 1, 2].map((i) => (
+                <div key={i} className="h-16 animate-pulse rounded-2xl bg-neutral-200/70 dark:bg-neutral-900" />
+              ))}
+            </div>
+          ) : tracksQuery.isError ? (
+            <DataState
+              kind="error"
+              title="Could not load recently added tracks."
+              action={
+                <button
+                  type="button"
+                  onClick={() => void tracksQuery.refetch()}
+                  className="rounded-xl bg-rose-500 px-4 py-2 text-xs font-semibold text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
+                >
+                  Retry
+                </button>
+              }
+              label="Recently added tracks error"
+            />
+          ) : tracks.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-neutral-300 dark:border-neutral-800 p-6 text-center text-xs text-neutral-500">
               No tracks imported yet.
             </div>

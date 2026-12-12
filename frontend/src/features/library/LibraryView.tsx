@@ -22,16 +22,32 @@ import {
   updateTrack,
   uploadTrackAsset,
 } from "./libraryApi";
+import { validateFile, MAX_UPLOAD_BYTES, formatFileSize } from "./fileValidation";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { UploadProgress } from "@/components/ui/upload-progress";
+import { DataState } from "@/components/ui/data-state";
 
 export function LibraryView() {
   const queryClient = useQueryClient();
   const { currentTrack, setQueue } = usePlayerStore();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const deleteButtonRef = useRef<HTMLButtonElement | null>(null);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [sortBy, setSortBy] = useState<"recent" | "title" | "artist">("recent");
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [uploadProgress, setUploadProgress] = useState<{
+    fileName: string;
+    loaded: number;
+    total: number;
+    currentIndex: number;
+    totalFiles: number;
+    state: "active" | "complete" | "failed";
+    errorMessage?: string;
+  } | null>(null);
 
   const tracksQuery = useQuery({
     queryKey: ["library-tracks", { q: searchQuery, sort: sortBy, favoritesOnly }],
@@ -44,19 +60,75 @@ export function LibraryView() {
   });
 
   const uploadMutation = useMutation({
-    mutationFn: async (files: FileList) => {
+    mutationFn: async (files: File[]) => {
       const results: Track[] = [];
-      for (const file of Array.from(files)) {
-        results.push(await uploadTrackAsset(file));
+      const rejected: string[] = [];
+
+      // Client-side pre-check before any upload: rejected files are never sent.
+      const accepted: File[] = [];
+      for (const file of files) {
+        const check = validateFile(file);
+        if (!check.ok) {
+          rejected.push(
+            check.reason === "size"
+              ? `${file.name} (${formatFileSize(file.size)}, max ${formatFileSize(MAX_UPLOAD_BYTES)})`
+              : `${file.name} (unsupported type)`,
+          );
+          continue;
+        }
+        accepted.push(file);
       }
-      return results;
+
+      if (accepted.length === 0) {
+        throw new Error(`No importable audio files. Rejected: ${rejected.join(", ")}.`);
+      }
+
+      for (let i = 0; i < accepted.length; i++) {
+        const file = accepted[i];
+        setUploadProgress({
+          fileName: file.name,
+          loaded: 0,
+          total: file.size,
+          currentIndex: i + 1,
+          totalFiles: accepted.length,
+          state: "active",
+        });
+
+        const track = await uploadTrackAsset(file, undefined, (loaded, total) => {
+          setUploadProgress({
+            fileName: file.name,
+            loaded,
+            total,
+            currentIndex: i + 1,
+            totalFiles: accepted.length,
+            state: "active",
+          });
+        });
+
+        results.push(track);
+        setUploadProgress((prev) =>
+          prev && prev.fileName === file.name
+            ? { ...prev!, state: "complete", loaded: prev.total }
+            : null,
+        );
+      }
+
+      return { imported: results.length, rejected };
     },
-    onSuccess: () => {
-      setUploadError(null);
+    onSuccess: ({ imported, rejected }) => {
+      setUploadError(
+        rejected.length > 0
+          ? `Imported ${imported} file${imported === 1 ? "" : "s"}. Rejected: ${rejected.join(", ")}.`
+          : null,
+      );
       void queryClient.invalidateQueries({ queryKey: ["library-tracks"] });
     },
     onError: (err) => {
-      setUploadError(err instanceof Error ? err.message : "Failed to import audio file.");
+      const message = err instanceof Error ? err.message : "Failed to import audio file.";
+      setUploadError(message);
+      setUploadProgress((prev) =>
+        prev ? { ...prev!, state: "failed", errorMessage: message } : null,
+      );
     },
   });
 
@@ -70,7 +142,13 @@ export function LibraryView() {
   const deleteMutation = useMutation({
     mutationFn: (trackId: string) => deleteTrack(trackId),
     onSuccess: () => {
+      setConfirmDeleteId(null);
+      setDeleteError(null);
       void queryClient.invalidateQueries({ queryKey: ["library-tracks"] });
+    },
+    onError: (err) => {
+      setConfirmDeleteId(null);
+      setDeleteError(err instanceof Error ? err.message : "Failed to delete track.");
     },
   });
 
@@ -82,9 +160,11 @@ export function LibraryView() {
   });
 
   const tracks = tracksQuery.data ?? [];
+  const trackToDelete = confirmDeleteId ? tracks.find((t) => t.id === confirmDeleteId) : undefined;
 
   return (
-    <section className="mx-auto w-full max-w-6xl space-y-6 p-4 md:p-8">
+    <>
+      <section className="mx-auto w-full max-w-6xl space-y-6 p-4 md:p-8">
       <header className="flex flex-wrap items-center justify-between gap-4">
         <div className="space-y-1">
           <div className="flex items-center gap-2">
@@ -104,9 +184,12 @@ export function LibraryView() {
             multiple
             className="hidden"
             onChange={(e) => {
-              if (e.target.files && e.target.files.length > 0) {
-                uploadMutation.mutate(e.target.files);
-                e.target.value = "";
+              // Snapshot the selection: input.files is live and clearing the
+              // input would empty it before the upload reads it.
+              const selected = Array.from(e.target.files ?? []);
+              e.target.value = "";
+              if (selected.length > 0) {
+                uploadMutation.mutate(selected);
               }
             }}
           />
@@ -130,6 +213,24 @@ export function LibraryView() {
         <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-700 dark:text-rose-300">
           {uploadError}
         </div>
+      )}
+
+      {deleteError && (
+        <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-700 dark:text-rose-300">
+          {deleteError}
+        </div>
+      )}
+
+      {uploadProgress && (
+        <UploadProgress
+          fileName={uploadProgress.fileName}
+          loaded={uploadProgress.loaded}
+          total={uploadProgress.total}
+          state={uploadProgress.state}
+          errorMessage={uploadProgress.errorMessage}
+          currentIndex={uploadProgress.currentIndex}
+          totalFiles={uploadProgress.totalFiles}
+        />
       )}
 
       {/* Search & Filters */}
@@ -174,30 +275,30 @@ export function LibraryView() {
 
       {/* Track List */}
       {tracksQuery.isLoading ? (
-        <div className="space-y-2.5">
-          {[0, 1, 2, 3].map((i) => (
-            <div key={i} className="h-16 animate-pulse rounded-2xl bg-neutral-200/70 dark:bg-neutral-900" />
-          ))}
-        </div>
+        <DataState kind="loading" rows={4} label="Loading library tracks" />
       ) : tracksQuery.isError ? (
-        <div className="rounded-2xl border border-rose-500/30 bg-rose-500/5 p-6 text-center space-y-2">
-          <p className="text-sm text-rose-600 dark:text-rose-400">Could not load library tracks.</p>
-          <button
-            type="button"
-            onClick={() => void tracksQuery.refetch()}
-            className="rounded-xl bg-rose-500 px-4 py-2 text-xs font-semibold text-white"
-          >
-            Retry
-          </button>
-        </div>
+        <DataState
+          kind="error"
+          title="Could not load library tracks."
+          action={
+            <button
+              type="button"
+              onClick={() => void tracksQuery.refetch()}
+              className="rounded-xl bg-rose-500 px-4 py-2 text-xs font-semibold text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
+            >
+              Retry
+            </button>
+          }
+          label="Library tracks error"
+        />
       ) : tracks.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-neutral-300 dark:border-neutral-800 p-10 text-center space-y-2">
-          <Disc3 className="mx-auto h-8 w-8 text-neutral-400" />
-          <p className="text-sm font-semibold">No tracks found</p>
-          <p className="text-xs text-neutral-500 dark:text-neutral-400">
-            Import local audio files above or launch the One-Click Guest Demo from the sidebar.
-          </p>
-        </div>
+        <DataState
+          kind="empty"
+          icon={<Disc3 className="h-8 w-8 text-neutral-400" />}
+          title="No tracks found"
+          description="Import local audio files above or launch the One-Click Guest Demo from the sidebar."
+          label="Library empty"
+        />
       ) : (
         <div className="space-y-2">
           {tracks.map((track, idx) => {
@@ -300,7 +401,11 @@ export function LibraryView() {
 
                   <button
                     type="button"
-                    onClick={() => deleteMutation.mutate(track.id)}
+                    onClick={(e) => {
+                      deleteButtonRef.current = e.currentTarget;
+                      setDeleteError(null);
+                      setConfirmDeleteId(track.id);
+                    }}
                     aria-label={`Delete ${track.title}`}
                     title="Delete track"
                     className="h-8 w-8 inline-flex items-center justify-center rounded-lg text-neutral-400 hover:bg-rose-500/10 hover:text-rose-500"
@@ -314,5 +419,23 @@ export function LibraryView() {
         </div>
       )}
     </section>
+
+    {confirmDeleteId && trackToDelete && (
+      <ConfirmDialog
+        open
+        triggerRef={deleteButtonRef}
+        title="Delete track"
+        description={`Delete “${trackToDelete.title}”? This cannot be undone.`}
+        confirmLabel="Delete"
+        cancelLabel="Cancel"
+        onConfirm={() => {
+          deleteMutation.mutate(confirmDeleteId);
+        }}
+        onCancel={() => {
+          setConfirmDeleteId(null);
+        }}
+      />
+    )}
+    </>
   );
 }
