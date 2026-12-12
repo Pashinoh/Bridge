@@ -474,3 +474,60 @@ def test_demo_seed_requires_valid_worker_secret(tmp_path: Path) -> None:
             assert empty_secret.status_code == 401
     finally:
         app.dependency_overrides.clear()
+
+
+def test_middle_range_returns_exact_requested_bytes(tmp_path: Path) -> None:
+    wav_bytes = _make_wav_bytes(duration_seconds=2.0)
+
+    try:
+        with _make_full_test_client(tmp_path) as client:
+            up = client.post(
+                "/api/v1/assets/upload",
+                files={"file": ("MiddleRange.wav", wav_bytes, "audio/wav")},
+            )
+            assert up.status_code == 201
+            asset_id = up.json()["asset"]["id"]
+
+            middle = client.get(
+                f"/api/v1/assets/{asset_id}/download",
+                headers={"Range": "bytes=1000-1999"},
+            )
+            assert middle.status_code == 206
+            assert middle.headers.get("content-range") == f"bytes 1000-1999/{len(wav_bytes)}"
+            assert middle.headers.get("content-length") == "1000"
+            assert middle.content == wav_bytes[1000:2000]
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_suffix_range_returns_last_bytes(tmp_path: Path) -> None:
+    wav_bytes = _make_wav_bytes(duration_seconds=1.0)
+
+    try:
+        with _make_full_test_client(tmp_path) as client:
+            up = client.post(
+                "/api/v1/assets/upload",
+                files={"file": ("SuffixRange.wav", wav_bytes, "audio/wav")},
+            )
+            assert up.status_code == 201
+            asset_id = up.json()["asset"]["id"]
+
+            suffix = client.get(
+                f"/api/v1/assets/{asset_id}/download",
+                headers={"Range": "bytes=-512"},
+            )
+            assert suffix.status_code == 206
+            assert suffix.headers.get("content-range") == f"bytes {len(wav_bytes) - 512}-{len(wav_bytes) - 1}/{len(wav_bytes)}"
+            assert suffix.content == wav_bytes[-512:]
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_demo_get_reports_unavailable_when_not_provisioned(tmp_path: Path) -> None:
+    try:
+        with _make_full_test_client(tmp_path) as client:
+            resp = client.get("/api/v1/demo")
+            assert resp.status_code == 404
+            assert "not been provisioned" in resp.json()["detail"]
+    finally:
+        app.dependency_overrides.clear()

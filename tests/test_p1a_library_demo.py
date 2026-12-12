@@ -25,7 +25,7 @@ from backend.db import get_db
 from backend.main import app
 from backend.models.bridge import ensure_bridge_tables
 from backend.models.library import ensure_library_tables
-from engine.analyzer import analyze_segment, trim_boundary_segment
+from engine.analyzer import ANALYZER_LIBROSA_V1, analyze_segment, trim_boundary_segment
 from engine.contracts import (
     AudioAnalysisResult,
     AvailabilityStatus,
@@ -297,3 +297,115 @@ def test_analysis_cache_keyed_by_analyzer_version(tmp_path: Path) -> None:
             assert result3["created_at"] != first_created
     finally:
         app.dependency_overrides.clear()
+
+
+def _make_click_wav_bytes(duration_seconds: float = 8.0, bpm: float = 120.0, rate: int = 44100) -> bytes:
+    """Synthesize a click track so tempo estimation has an unambiguous pulse."""
+    total = int(duration_seconds * rate)
+    samples = [0.0] * total
+    position = 0.0
+    while position < total:
+        start = int(position)
+        end = min(total, start + int(rate * 0.02))
+        for i in range(start, end):
+            samples[i] = math.exp(-12.0 * (i - start) / max(1, end - start))
+        position += rate * 60.0 / bpm
+    frames = bytearray()
+    for sample in samples:
+        frames.extend(struct.pack("<h", int(max(-1.0, min(1.0, sample * 0.8)) * 32767)))
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(rate)
+        wf.writeframes(bytes(frames))
+    return buf.getvalue()
+
+
+def test_analysis_reports_tempo_energy_and_bounded_segments(tmp_path: Path) -> None:
+    """Librosa-backed analysis reports a tempo estimate, normalized energy, and bounded segments."""
+    pytest.importorskip("librosa")
+
+    clicks = tmp_path / "clicks.wav"
+    clicks.write_bytes(_make_click_wav_bytes(duration_seconds=8.0, bpm=120.0))
+
+    analysis = analyze_segment(clicks, "track-clicks", "v1")
+
+    assert analysis.availability == AvailabilityStatus.AVAILABLE
+    assert analysis.analyzer_version == ANALYZER_LIBROSA_V1
+    assert analysis.bpm is not None
+    assert abs(analysis.bpm - 120.0) <= 10.0
+    assert analysis.bpm_confidence is not None
+    assert analysis.energy_profile is not None
+    assert all(0.0 <= value <= 1.0 for value in analysis.energy_profile.curve)
+    assert 0.0 <= analysis.energy_profile.mean_energy <= 1.0
+    assert analysis.intro_segment is not None
+    assert analysis.outro_segment is not None
+    assert analysis.intro_segment.duration_ms == analysis.intro_segment.end_ms - analysis.intro_segment.start_ms
+    assert analysis.outro_segment.duration_ms == analysis.outro_segment.end_ms - analysis.outro_segment.start_ms
+    assert analysis.intro_segment.duration_ms <= 15_000
+    assert analysis.outro_segment.duration_ms <= 15_000
+
+
+def test_analysis_of_silent_audio_fabricates_no_tempo_or_key(tmp_path: Path) -> None:
+    """Silent input reports no tempo or key instead of invented values."""
+    pytest.importorskip("librosa")
+
+    silent = tmp_path / "silent.wav"
+    silent.write_bytes(_make_wav_bytes(duration_seconds=2.0, amp=0.0))
+
+    analysis = analyze_segment(silent, "track-silent", "v1")
+
+    assert analysis.bpm is None
+    assert analysis.bpm_confidence is None
+    assert analysis.key is None
+    assert analysis.key_confidence is None
+    assert analysis.energy_profile is not None
+    assert analysis.energy_profile.mean_energy == 0.0
+
+
+def test_transition_plan_is_deterministic_for_identical_inputs() -> None:
+    """Identical analyses always produce an identical plan payload."""
+    song_a = AudioAnalysisResult(
+        track_id="a",
+        asset_version="va",
+        bpm=90.0,
+        key="A",
+        scale="minor",
+        energy_profile=EnergyProfile(mean_energy=0.4, intro_energy=0.5, outro_energy=0.3, curve=[0.4]),
+    )
+    song_b = AudioAnalysisResult(
+        track_id="b",
+        asset_version="vb",
+        bpm=95.0,
+        key="C",
+        scale="major",
+        energy_profile=EnergyProfile(mean_energy=0.6, intro_energy=0.6, outro_energy=0.5, curve=[0.6]),
+    )
+
+    first = build_transition_plan(song_a, song_b, duration_seconds=12, style=BridgeStyle.PIANO)
+    second = build_transition_plan(song_a, song_b, duration_seconds=12, style=BridgeStyle.PIANO)
+
+    assert first == second
+    assert first.generation_parameters == second.generation_parameters
+    assert first.bridge_bpm == 92.5
+    assert first.bridge_key == "C"
+    assert first.energy_direction == EnergyDirection.LOW_TO_HIGH
+
+
+def test_transition_plan_uses_documented_fallbacks_for_incomplete_analysis() -> None:
+    """Missing tempo, key, and energy fall back to the documented defaults."""
+    empty_a = AudioAnalysisResult(track_id="a", asset_version="va")
+    empty_b = AudioAnalysisResult(track_id="b", asset_version="vb")
+
+    plan = build_transition_plan(empty_a, empty_b, duration_seconds=30, style=BridgeStyle.AMBIENT)
+
+    assert plan.bridge_bpm == 120.0
+    assert plan.bridge_key == "C"
+    assert plan.bridge_scale == "major"
+    assert plan.energy_direction == EnergyDirection.STABLE
+    assert plan.duration_seconds == 20
+    assert plan.source_bpm is None
+    assert plan.target_bpm is None
+    assert plan.instruments == ["pad", "piano"]
+    assert plan.generation_parameters["bridge_bpm"] == 120.0
