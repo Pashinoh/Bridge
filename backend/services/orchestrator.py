@@ -560,6 +560,8 @@ async def _try_dispatch_to_worker(
         "job_id": str(job.id),
         "plan": plan_payload.model_dump(mode="json"),
         "upload_url": callback_url,
+        "source_segment_url": plan_payload.source_segment_ref,
+        "target_segment_url": plan_payload.target_segment_ref,
     }
     try:
         async with httpx.AsyncClient(timeout=max(5.0, settings.worker_health_timeout_seconds * 2)) as client:

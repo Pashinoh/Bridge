@@ -66,14 +66,14 @@ def stream_audio_file(
         match = _RANGE_RE.match(range_header.strip())
         if not match:
             raise HTTPException(
-                status_code=status.HTTP_416_RANGE_NOT_SATISFIABLE,
+                status_code=status.HTTP_416_REQUESTED_RANGE_NOT_SATISFIABLE,
                 detail="Malformed Range header.",
                 headers={"Content-Range": f"bytes */{file_size}"},
             )
         start_raw, end_raw = match.groups()
         if not start_raw and not end_raw:
             raise HTTPException(
-                status_code=status.HTTP_416_RANGE_NOT_SATISFIABLE,
+                status_code=status.HTTP_416_REQUESTED_RANGE_NOT_SATISFIABLE,
                 detail="Empty byte range.",
                 headers={"Content-Range": f"bytes */{file_size}"},
             )
@@ -81,7 +81,7 @@ def stream_audio_file(
             suffix_len = int(end_raw)
             if suffix_len <= 0:
                 raise HTTPException(
-                    status_code=status.HTTP_416_RANGE_NOT_SATISFIABLE,
+                    status_code=status.HTTP_416_REQUESTED_RANGE_NOT_SATISFIABLE,
                     headers={"Content-Range": f"bytes */{file_size}"},
                 )
             start = max(0, file_size - suffix_len)
@@ -92,7 +92,7 @@ def stream_audio_file(
 
         if start >= file_size or end < start:
             raise HTTPException(
-                status_code=status.HTTP_416_RANGE_NOT_SATISFIABLE,
+                status_code=status.HTTP_416_REQUESTED_RANGE_NOT_SATISFIABLE,
                 detail="Requested byte range not satisfiable.",
                 headers={"Content-Range": f"bytes */{file_size}"},
             )
