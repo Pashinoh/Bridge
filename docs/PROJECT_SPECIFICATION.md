@@ -24,9 +24,10 @@
   AI strategy                         Hosted AI Music API + deterministic
                                       MIDI/FluidSynth fallback
 
-  Status                              Consolidated specification;
-                                      implementation details remain
-                                      subject to validation
+  Status                              Unfinished (Hackday Dec
+                                      submission window missed;
+                                      local prototype functional,
+                                      VPS deployment aborted)
   -----------------------------------------------------------------------
 
 ------------------------------------------------------------------------
@@ -2290,6 +2291,7 @@ document so that implementation and evaluation remain aligned.
 -   **v1.2 (12 Dec 2026):** Replaced personal track assignments in Section
     14 with phase-gated work packages, explicit shared-file ownership
     rules, integration contracts, and phase exit criteria.
+-   **v1.3 (12 Dec 2026):** Marked project status as **Unfinished** after missing the Hackday Dec Unstop submission window; local prototype and test suite remain intact, while VPS deployment was stopped and removed.
 -   **v1.2 (12 Dec 2026):** Assigned **Yordan** to `P1-C` and `P4-B` (matching branch `feat/yordan-p1c-p4b`) and allocated the remaining `P1-A`, `P3`, and `P4-A` packages to **Arya**.
 -   **v1.1 (12 Dec 2026):** Updated Section 14 to a Two-Wave Vertical
     Full-Stack execution plan across three engineers, assigning dedicated
