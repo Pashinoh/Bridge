@@ -2,10 +2,6 @@
 
 from __future__ import annotations
 
-import os
-import re
-from collections.abc import Iterator
-from pathlib import Path
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Response, status
@@ -31,12 +27,10 @@ from backend.services.orchestrator import (
     get_job_with_relations,
     invalidate_stale_jobs,
     job_to_response,
-    resolve_storage_path,
 )
+from backend.services.storage import resolve_storage_path, stream_audio_file
 
 router = APIRouter(prefix="/bridge", tags=["bridge"])
-
-_RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$")
 
 
 class QueueTargetSyncRequest(BaseModel):
@@ -48,18 +42,6 @@ def _ensure_tables(db: Session) -> None:
     bind = db.get_bind()
     if not inspect(bind).has_table("bridge_jobs"):
         ensure_bridge_tables(bind)
-
-
-def _iter_file_range(file_path: Path, start: int, end: int, chunk_size: int = 65536) -> Iterator[bytes]:
-    with file_path.open("rb") as handle:
-        handle.seek(start)
-        remaining = end - start + 1
-        while remaining > 0:
-            chunk = handle.read(min(chunk_size, remaining))
-            if not chunk:
-                break
-            remaining -= len(chunk)
-            yield chunk
 
 
 @router.post("/jobs", response_model=BridgeJobResponse)
@@ -195,76 +177,11 @@ def stream_bridge_asset(
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
 
-    if not file_path.is_file():
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Bridge audio file is missing on disk.")
-
-    file_size = os.path.getsize(file_path)
-    if file_size <= 0:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Bridge audio file is empty.")
-
-    base_headers = {
-        "Accept-Ranges": "bytes",
-        "Cache-Control": "public, max-age=3600",
-        "Content-Disposition": f'inline; filename="bridge-{asset.id}{file_path.suffix or ".mp3"}"',
-    }
-
-    if range_header:
-        match = _RANGE_RE.match(range_header.strip())
-        if not match:
-            raise HTTPException(
-                status_code=status.HTTP_416_REQUESTED_RANGE_NOT_SATISFIABLE,
-                detail="Malformed Range header.",
-                headers={"Content-Range": f"bytes */{file_size}"},
-            )
-        start_raw, end_raw = match.groups()
-        if not start_raw and not end_raw:
-            raise HTTPException(
-                status_code=status.HTTP_416_REQUESTED_RANGE_NOT_SATISFIABLE,
-                detail="Empty byte range.",
-                headers={"Content-Range": f"bytes */{file_size}"},
-            )
-        if not start_raw:
-            suffix_len = int(end_raw)
-            if suffix_len <= 0:
-                raise HTTPException(
-                    status_code=status.HTTP_416_REQUESTED_RANGE_NOT_SATISFIABLE,
-                    headers={"Content-Range": f"bytes */{file_size}"},
-                )
-            start = max(0, file_size - suffix_len)
-            end = file_size - 1
-        else:
-            start = int(start_raw)
-            end = int(end_raw) if end_raw else file_size - 1
-
-        if start >= file_size or end < start:
-            raise HTTPException(
-                status_code=status.HTTP_416_REQUESTED_RANGE_NOT_SATISFIABLE,
-                detail="Requested byte range not satisfiable.",
-                headers={"Content-Range": f"bytes */{file_size}"},
-            )
-        end = min(end, file_size - 1)
-        content_length = end - start + 1
-        headers = {
-            **base_headers,
-            "Content-Range": f"bytes {start}-{end}/{file_size}",
-            "Content-Length": str(content_length),
-        }
-        return StreamingResponse(
-            _iter_file_range(file_path, start, end),
-            status_code=status.HTTP_206_PARTIAL_CONTENT,
-            media_type=asset.mime_type,
-            headers=headers,
-        )
-
-    headers = {
-        **base_headers,
-        "Content-Length": str(file_size),
-    }
-    return StreamingResponse(
-        _iter_file_range(file_path, 0, file_size - 1),
-        status_code=status.HTTP_200_OK,
-        media_type=asset.mime_type,
-        headers=headers,
+    return stream_audio_file(
+        file_path=file_path,
+        mime_type=asset.mime_type,
+        download_filename=f"bridge-{asset.id}{file_path.suffix or '.mp3'}",
+        range_header=range_header,
     )
 
 

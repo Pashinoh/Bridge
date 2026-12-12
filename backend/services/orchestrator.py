@@ -3,28 +3,26 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
-import hmac
 import logging
-import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlencode
 
 import httpx
-from sqlalchemy import desc, inspect, select, text
+from sqlalchemy import desc, inspect, select
 from sqlalchemy.orm import Session, joinedload
 
 from backend.core.config import Settings, get_settings
 from backend.models.bridge import BridgeAsset, BridgeJob, TransitionPlan
+from backend.models.library import AudioAnalysis, TrackAsset
 from backend.schemas.bridge import (
     BridgeAssetResponse,
     BridgeJobCreateRequest,
     BridgeJobResponse,
     BridgeJobStatus,
 )
+from backend.services.storage import resolve_storage_path, sign_asset_download_url
 from engine.contracts import (
     AudioAnalysisResult,
     AvailabilityStatus,
@@ -43,15 +41,6 @@ logger = logging.getLogger(__name__)
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
-
-
-def resolve_storage_path(storage_root: Path, relative_path: str) -> Path:
-    """Resolve a storage-relative path and prevent directory traversal outside `storage_root`."""
-    root = storage_root.resolve()
-    candidate = (root / relative_path).resolve()
-    if not candidate.is_relative_to(root):
-        raise ValueError("Resolved asset path escapes configured storage_root.")
-    return candidate
 
 
 def asset_to_response(asset: BridgeAsset, *, cached: bool = False) -> BridgeAssetResponse:
@@ -104,22 +93,6 @@ def job_to_response(job: BridgeJob) -> BridgeJobResponse:
     )
 
 
-def _sign_segment_download_url(
-    asset_id: uuid.UUID,
-    settings: Settings,
-) -> str:
-    """Build a short-lived HMAC-signed asset download URL for the VPS 2 worker."""
-    expires = int(time.time()) + max(30, settings.signed_url_ttl_seconds)
-    payload = f"{asset_id}:{expires}".encode("utf-8")
-    sig = hmac.new(
-        settings.signed_url_secret.encode("utf-8"),
-        payload,
-        hashlib.sha256,
-    ).hexdigest()
-    query = urlencode({"expires": expires, "sig": sig})
-    return f"{settings.api_public_url.rstrip('/')}/api/v1/assets/{asset_id}/download?{query}"
-
-
 def _lookup_track_analysis(
     db: Session,
     track_id: uuid.UUID,
@@ -133,45 +106,38 @@ def _lookup_track_analysis(
     asset_version = "v1"
 
     if inspector.has_table("track_assets"):
-        row = db.execute(
-            text(
-                "SELECT id, checksum FROM track_assets "
-                "WHERE track_id = :track_id ORDER BY created_at DESC LIMIT 1"
-            ),
-            {"track_id": str(track_id)},
-        ).mappings().first()
-        if row:
-            asset_id_raw = row.get("id")
-            if row.get("checksum"):
-                asset_version = str(row["checksum"])[:16]
-            if asset_id_raw:
-                try:
-                    signed_ref = _sign_segment_download_url(uuid.UUID(str(asset_id_raw)), settings)
-                except ValueError:
-                    signed_ref = None
+        asset_row = db.scalars(
+            select(TrackAsset)
+            .where(TrackAsset.track_id == track_id)
+            .order_by(desc(TrackAsset.created_at))
+            .limit(1)
+        ).first()
+        if asset_row is not None:
+            if asset_row.checksum:
+                asset_version = asset_row.checksum[:16]
+            signed_ref, _ = sign_asset_download_url(asset_row.id, settings)
 
     if inspector.has_table("audio_analyses"):
-        row = db.execute(
-            text(
-                "SELECT asset_version, analyzer_version, bpm, key, scale, energy_data "
-                "FROM audio_analyses WHERE track_id = :track_id "
-                "ORDER BY created_at DESC LIMIT 1"
-            ),
-            {"track_id": str(track_id)},
-        ).mappings().first()
-        if row:
-            energy_raw = row.get("energy_data")
+        row = db.scalars(
+            select(AudioAnalysis)
+            .where(AudioAnalysis.track_id == track_id)
+            .order_by(desc(AudioAnalysis.created_at))
+            .limit(1)
+        ).first()
+        if row is not None:
             energy_profile = None
-            if isinstance(energy_raw, dict) and "mean_energy" in energy_raw:
-                energy_profile = EnergyProfile.model_validate(energy_raw)
+            if isinstance(row.energy_data, dict) and "mean_energy" in row.energy_data:
+                energy_profile = EnergyProfile.model_validate(row.energy_data)
             analysis_result = AudioAnalysisResult(
                 track_id=str(track_id),
-                asset_version=str(row.get("asset_version") or asset_version),
-                analyzer_version=str(row.get("analyzer_version") or "librosa-v1"),
-                availability=AvailabilityStatus.AVAILABLE,
-                bpm=float(row["bpm"]) if row.get("bpm") is not None else None,
-                key=row.get("key"),
-                scale=row.get("scale"),
+                asset_version=row.asset_version or asset_version,
+                analyzer_version=row.analyzer_version or "librosa-v1",
+                availability=AvailabilityStatus(row.availability),
+                bpm=row.bpm,
+                bpm_confidence=row.bpm_confidence,
+                key=row.key,
+                scale=row.scale,
+                key_confidence=row.key_confidence,
                 energy_profile=energy_profile,
             )
 
@@ -594,6 +560,8 @@ async def _try_dispatch_to_worker(
         "job_id": str(job.id),
         "plan": plan_payload.model_dump(mode="json"),
         "upload_url": callback_url,
+        "source_segment_url": plan_payload.source_segment_ref,
+        "target_segment_url": plan_payload.target_segment_ref,
     }
     try:
         async with httpx.AsyncClient(timeout=max(5.0, settings.worker_health_timeout_seconds * 2)) as client:
