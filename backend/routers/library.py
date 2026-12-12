@@ -250,6 +250,7 @@ def create_playlist(
             joinedload(Playlist.items).joinedload(PlaylistTrack.track).joinedload(Track.analyses),
         )
         .where(Playlist.id == playlist.id)
+        .execution_options(populate_existing=True)
     ).unique().first()
     return _playlist_to_response(reloaded or playlist)
 
@@ -292,6 +293,7 @@ def update_playlist(
             joinedload(Playlist.items).joinedload(PlaylistTrack.track).joinedload(Track.analyses),
         )
         .where(Playlist.id == playlist.id)
+        .execution_options(populate_existing=True)
     ).unique().first()
     return _playlist_to_response(reloaded or playlist)
 
