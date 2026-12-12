@@ -1,0 +1,105 @@
+/** Frozen Phase 0 TypeScript contracts aligned with backend/schemas & engine/contracts. */
+
+export type AvailabilityStatus = "available" | "partial" | "unavailable";
+export type EnergyDirection = "low_to_high" | "high_to_low" | "stable";
+export type BridgeStyle = "ambient" | "piano" | "electronic" | "cinematic";
+export type GeneratorSource = "hosted_ai" | "fluidsynth_fallback";
+
+export type BridgeJobStatus =
+  | "queued"
+  | "processing"
+  | "completed"
+  | "failed"
+  | "cancelled"
+  | "expired";
+
+export type PlaybackState =
+  | "IDLE"
+  | "LOADING"
+  | "PLAYING_SONG"
+  | "PAUSED"
+  | "SEEKING"
+  | "PLAY_BRIDGE";
+
+export type RepeatMode = "off" | "one" | "all";
+
+export interface AudioAnalysisResult {
+  track_id: string;
+  asset_version: string;
+  analyzer_version: string;
+  availability: AvailabilityStatus;
+  bpm: number | null;
+  bpm_confidence: number | null;
+  key: string | null;
+  scale: string | null;
+  key_confidence: number | null;
+  energy_profile: {
+    mean_energy: number;
+    intro_energy: number | null;
+    outro_energy: number | null;
+    curve: number[];
+  } | null;
+}
+
+export interface Track {
+  id: string;
+  title: string;
+  artist: string;
+  album: string;
+  duration_ms: number;
+  artwork_url: string | null;
+  source_type: string;
+  stream_url?: string;
+  analysis?: AudioAnalysisResult | null;
+}
+
+export interface TransitionPlanPayload {
+  source_track_id: string;
+  target_track_id: string;
+  source_bpm: number | null;
+  target_bpm: number | null;
+  bridge_bpm: number;
+  source_key: string | null;
+  target_key: string | null;
+  bridge_key: string;
+  bridge_scale: string;
+  energy_direction: EnergyDirection;
+  duration_seconds: number;
+  style: BridgeStyle;
+  instruments: string[];
+  prompt: string;
+  planner_version: string;
+}
+
+export interface BridgeAsset {
+  id: string;
+  source_track_id: string;
+  target_track_id: string;
+  job_id: string;
+  duration_seconds: number;
+  mime_type: string;
+  generator_source: GeneratorSource;
+  generation_parameters_hash: string;
+  audio_url: string;
+  cached: boolean;
+  blob_url?: string;
+  created_at: string;
+}
+
+export interface BridgeJob {
+  id: string;
+  transition_plan_id: string;
+  source_track_id: string;
+  target_track_id: string;
+  status: BridgeJobStatus;
+  progress: number;
+  provider: string;
+  generator_source: GeneratorSource | null;
+  cached: boolean;
+  error_code: string | null;
+  error_message: string | null;
+  plan: TransitionPlanPayload | null;
+  result_asset: BridgeAsset | null;
+  created_at: string;
+  updated_at: string;
+}

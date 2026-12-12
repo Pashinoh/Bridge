@@ -1,0 +1,3 @@
+# Example crontab on VPS 1 (ubuntu-exza-jkt01) to keep VPS 2 (prized-server-trial) warm.
+# Replace WORKER_HEALTH_URL with the actual VPS 2 health endpoint.
+*/10 * * * * curl -fsS --max-time 10 "${WORKER_HEALTH_URL}" >/dev/null 2>&1
