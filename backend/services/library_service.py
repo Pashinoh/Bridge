@@ -10,6 +10,7 @@ import uuid
 import wave
 from pathlib import Path
 
+import httpx
 from pydantic import BaseModel
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session, joinedload
@@ -32,7 +33,7 @@ from backend.schemas.library import (
     TrackResponse,
 )
 from backend.services.orchestrator import compute_plan_cache_hash
-from backend.services.storage import resolve_storage_path
+from backend.services.storage import resolve_storage_path, sign_asset_download_url
 from engine.analyzer import analyze_segment
 from engine.contracts import (
     AudioAnalysisResult,
@@ -173,6 +174,41 @@ def persist_analysis_result(
     return row
 
 
+def _try_remote_worker_analysis(
+    track_id: uuid.UUID,
+    asset: TrackAsset,
+    asset_version: str,
+    settings: Settings,
+) -> AudioAnalysisResult | None:
+    """Delegate audio analysis to VPS 2 (Librosa) when healthy within fast-fail timeout."""
+    base = settings.worker_base_url.rstrip("/")
+    if not base:
+        return None
+    try:
+        health = httpx.get(
+            f"{base}/health",
+            timeout=min(3.0, settings.worker_health_timeout_seconds),
+        )
+        if health.status_code != 200:
+            return None
+        signed_url, _ = sign_asset_download_url(asset.id, settings)
+        resp = httpx.post(
+            f"{base}/analyze",
+            json={
+                "track_id": str(track_id),
+                "asset_version": asset_version,
+                "download_url": signed_url,
+            },
+            headers={"X-Worker-Secret": settings.worker_secret},
+            timeout=20.0,
+        )
+        if resp.status_code == 200:
+            return AudioAnalysisResult.model_validate(resp.json())
+    except (httpx.HTTPError, ValueError):
+        return None
+    return None
+
+
 def run_or_reuse_track_analysis(
     db: Session,
     track: Track,
@@ -196,8 +232,11 @@ def run_or_reuse_track_analysis(
         if cached is not None:
             return cached
 
-    file_path = resolve_storage_path(settings.storage_root, asset.storage_path)
-    result = analyze_segment(file_path, str(track.id), asset_version)
+    result = _try_remote_worker_analysis(track.id, asset, asset_version, settings)
+    if result is None:
+        file_path = resolve_storage_path(settings.storage_root, asset.storage_path)
+        result = analyze_segment(file_path, str(track.id), asset_version)
+
     row = persist_analysis_result(db, track.id, result)
     db.commit()
     db.refresh(row)

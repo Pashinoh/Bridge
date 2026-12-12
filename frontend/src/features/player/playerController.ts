@@ -96,6 +96,7 @@ class PlaybackRuntimeController {
   private activePairKey: string | null = null;
   private lastLoadedTrackId: string | null = null;
   private lastTargetSignature: string | null = null;
+  private prebufferingAssetId: string | null = null;
   private transitioningToBridge = false;
   private transitioningToNextSong = false;
   private pendingBridgeTargetId: string | null = null;
@@ -293,7 +294,22 @@ class PlaybackRuntimeController {
       next.autoplay &&
       next.repeatMode !== "one"
     ) {
-      this.ensureEagerBridgeGeneration(next.currentTrack, effectiveNext, false);
+      const featureState = usePlayerFeatureStore.getState();
+      if (
+        next.activeBridgeAsset &&
+        isBridgeAssetValidForPair(next.activeBridgeAsset, next.currentTrack, effectiveNext) &&
+        next.activeBridgeAsset.id !== featureState.prebufferedAssetId &&
+        next.activeBridgeAsset.id !== this.prebufferingAssetId
+      ) {
+        this.prebufferingAssetId = next.activeBridgeAsset.id;
+        this.cancelInflightBridgeWork(false);
+        const token = ++this.activeRequestToken;
+        const controller = new AbortController();
+        this.activeAbort = controller;
+        void this.prebufferAssetIfNeeded(next.activeBridgeAsset, token, controller.signal);
+      } else {
+        this.ensureEagerBridgeGeneration(next.currentTrack, effectiveNext, false);
+      }
     }
   }
 
@@ -412,6 +428,7 @@ class PlaybackRuntimeController {
     }
 
     usePlayerFeatureStore.setState({ isPrebuffering: true });
+    this.prebufferingAssetId = asset.id;
     try {
       const { blobUrl } = await prebufferAudioBlob(asset.audio_url, signal);
       if (token !== this.activeRequestToken || signal.aborted) {
@@ -438,6 +455,10 @@ class PlaybackRuntimeController {
         usePlayerFeatureStore.setState({
           errorMessage: err instanceof Error ? err.message : "Bridge audio pre-buffering failed.",
         });
+      }
+    } finally {
+      if (this.prebufferingAssetId === asset.id) {
+        this.prebufferingAssetId = null;
       }
     }
   }
