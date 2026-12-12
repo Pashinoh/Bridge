@@ -273,7 +273,9 @@ def test_deepseek_composer_parses_and_renders_midi_and_wav(tmp_path: Path) -> No
     with patch("engine.deepseek_composer.httpx.Client", return_value=mock_client):
         comp = compose_with_deepseek(_sample_plan(), api_key="sk-test-deepseek")
 
-    assert len(comp.notes) == 3
+    # The parsed phrase is tiled so the bridge has no silent tail (see _ensure_full_coverage).
+    assert len(comp.notes) > 3
+    assert max(n.start_beat + n.duration_beats for n in comp.notes) >= comp.total_beats - 0.5
     midi_bytes = build_midi_bytes_from_deepseek(comp)
     assert midi_bytes.startswith(b"MThd")
 
