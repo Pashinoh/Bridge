@@ -11,7 +11,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from backend.core.config import get_settings
-from backend.db import check_db_health, engine
+from backend.db import check_db_health, engine, SessionLocal
 from backend.models.bridge import ensure_bridge_tables
 from backend.models.library import ensure_library_tables
 from backend.routers import (
@@ -22,14 +22,15 @@ from backend.routers import (
     internal,
     library,
 )
+from backend.services.library_service import ensure_demo_seeded
 
 logger = logging.getLogger("bridge.core")
 settings = get_settings()
 
 
 @asynccontextmanager
-async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-    """Initialize local storage directories and idempotent database schema on startup."""
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """Initialize local storage directories, database schema, and demo content on startup."""
     try:
         (settings.storage_root / "tracks").mkdir(parents=True, exist_ok=True)
         (settings.storage_root / "bridges").mkdir(parents=True, exist_ok=True)
@@ -41,6 +42,16 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         ensure_bridge_tables(engine)
     except Exception as exc:
         logger.warning("Skipping startup DB schema check (%s)", exc)
+
+    # Provision demo content at startup (internal, controlled path)
+    # This runs once at app startup, not on every demo read
+    try:
+        with SessionLocal() as db:
+            demo_resp = ensure_demo_seeded(db, settings, force_reset=False)
+            logger.info("Demo content provisioned at startup: %d tracks, %d pre-warmed pairs",
+                       len(demo_resp.tracks), demo_resp.prewarmed_pairs)
+    except Exception as exc:
+        logger.warning("Could not provision demo content at startup: %s", exc)
 
     yield
 
