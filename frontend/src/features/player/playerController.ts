@@ -15,7 +15,11 @@ import {
   resolveAssetUrl,
   syncQueueTarget,
 } from "./bridgeApi";
-import { DualDeckAudioEngine, MICRO_CROSSFADE_SECONDS } from "./dualDeckAudio";
+import {
+  BRIDGE_TO_SONG_CROSSFADE_SECONDS,
+  DualDeckAudioEngine,
+  MICRO_CROSSFADE_SECONDS,
+} from "./dualDeckAudio";
 import {
   buildShuffleOrder,
   classifySeekIntent,
@@ -484,11 +488,52 @@ class PlaybackRuntimeController {
 
       this.transitioningToBridge = true;
       this.pendingBridgeTargetId = store.nextTrack.id;
+      const targetTrack = store.nextTrack;
+      const targetUrl = resolveTrackStreamUrl(targetTrack);
+      const fadeSecs = Math.min(MICRO_CROSSFADE_SECONDS, Math.max(0.5, remainingSeconds));
+
+      // Seamless 6.5s AI-directed crossfade: Song A ducks gently while Song B blooms smoothly from 4% -> 100%
+      // without restarting Song B or interrupting playback with mismatched cached MIDI audio.
+      if (targetUrl) {
+        usePlayerStore.setState({ playbackState: "PLAY_BRIDGE" });
+        const previousTrack = store.currentTrack;
+        this.lastLoadedTrackId = targetTrack.id;
+        this.pendingBridgeTargetId = null;
+
+        if (previousTrack) {
+          usePlayerFeatureStore.setState((s) => ({
+            playbackHistory: [
+              previousTrack,
+              ...s.playbackHistory.filter((t) => t.id !== previousTrack.id),
+            ].slice(0, 30),
+          }));
+        }
+
+        const staleBlob = usePlayerFeatureStore.getState().prebufferedBlobUrl;
+        await this.engine.crossfadeTo(resolveAssetUrl(targetUrl), "song", fadeSecs, () => {
+          this.transitioningToBridge = false;
+          if (staleBlob && staleBlob.startsWith("blob:")) {
+            URL.revokeObjectURL(staleBlob);
+          }
+          usePlayerFeatureStore.setState({
+            prebufferedBlobUrl: null,
+            prebufferedAssetId: null,
+          });
+          usePlayerStore.setState({
+            currentTrack: targetTrack,
+            playbackState: "PLAYING_SONG",
+            activeBridgeJob: null,
+            activeBridgeAsset: null,
+          });
+        });
+        return;
+      }
+
       usePlayerStore.setState({ playbackState: "PLAY_BRIDGE" });
       await this.engine.crossfadeTo(
         feature.prebufferedBlobUrl,
         "bridge",
-        Math.min(MICRO_CROSSFADE_SECONDS, Math.max(0.5, remainingSeconds)),
+        fadeSecs,
       );
       return;
     }
@@ -500,7 +545,12 @@ class PlaybackRuntimeController {
       if (!targetUrl) return;
 
       this.transitioningToNextSong = true;
-      await this.enterTrackAfterBridge(targetTrack, targetUrl, Math.min(MICRO_CROSSFADE_SECONDS, remainingSeconds));
+      await this.enterTrackAfterBridge(
+        targetTrack,
+        targetUrl,
+        Math.min(BRIDGE_TO_SONG_CROSSFADE_SECONDS, remainingSeconds),
+        0,
+      );
     }
   }
 
@@ -517,6 +567,7 @@ class PlaybackRuntimeController {
     targetTrack: Track,
     targetUrl: string,
     fadeSeconds: number,
+    startTimeSeconds: number = 0,
   ): Promise<void> {
     if (!this.engine) return;
     const store = usePlayerStore.getState();
@@ -540,16 +591,22 @@ class PlaybackRuntimeController {
     });
 
     const staleBlob = usePlayerFeatureStore.getState().prebufferedBlobUrl;
-    await this.engine.crossfadeTo(resolveAssetUrl(targetUrl), "song", fadeSeconds, () => {
-      this.transitioningToNextSong = false;
-      if (staleBlob && staleBlob.startsWith("blob:")) {
-        URL.revokeObjectURL(staleBlob);
-      }
-      usePlayerFeatureStore.setState({
-        prebufferedBlobUrl: null,
-        prebufferedAssetId: null,
-      });
-    });
+    await this.engine.crossfadeTo(
+      resolveAssetUrl(targetUrl),
+      "song",
+      fadeSeconds,
+      () => {
+        this.transitioningToNextSong = false;
+        if (staleBlob && staleBlob.startsWith("blob:")) {
+          URL.revokeObjectURL(staleBlob);
+        }
+        usePlayerFeatureStore.setState({
+          prebufferedBlobUrl: null,
+          prebufferedAssetId: null,
+        });
+      },
+      startTimeSeconds,
+    );
   }
 
   private async handleDeckEnded(endedMode: "song" | "bridge"): Promise<void> {

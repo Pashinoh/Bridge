@@ -35,6 +35,10 @@ class Settings(BaseSettings):
     ai_provider_model: str = "facebook/musicgen-small"
     ai_provider_timeout_seconds: int = 60
 
+    deepseek_api_key: str = ""
+    deepseek_base_url: str = "https://api.deepseek.com"
+    deepseek_model: str = "deepseek-chat"
+
     soundfont_path: Path = Path("/usr/share/sounds/sf2/FluidR3_GM.sf2")
 
     @property

@@ -21,6 +21,11 @@ from engine.ai_provider import (
     create_music_provider,
 )
 from engine.contracts import BridgeStyle, EnergyDirection, GeneratorSource, TransitionPlanPayload
+from engine.deepseek_composer import (
+    compose_with_deepseek,
+    render_composition_soft_epiano_wav,
+)
+from engine.midi_fallback import build_midi_bytes_from_deepseek
 from engine.normalizer import AudioValidationError, normalize_and_validate_audio
 from worker.config import WorkerSettings, get_worker_settings
 from worker.main import app as worker_app
@@ -241,3 +246,36 @@ def test_internal_bridge_upload_auth_and_save(tmp_path: Path) -> None:
         assert Path(body["storage_path"]).read_bytes() == b"MP3BYTES"
     finally:
         backend_app.dependency_overrides.clear()
+
+
+def test_deepseek_composer_parses_and_renders_midi_and_wav(tmp_path: Path) -> None:
+    fake_json = json.dumps(
+        {
+            "description": "Smooth Am7 to Fmaj7 transition",
+            "chords_program": 0,
+            "pad_program": 89,
+            "notes": [
+                {"channel": 0, "pitch": 60, "start_beat": 0.0, "duration_beats": 2.0, "velocity": 66},
+                {"channel": 0, "pitch": 64, "start_beat": 1.0, "duration_beats": 2.0, "velocity": 64},
+                {"channel": 1, "pitch": 45, "start_beat": 0.0, "duration_beats": 4.0, "velocity": 55},
+            ],
+        }
+    )
+    mock_resp = MagicMock()
+    mock_resp.status_code = 200
+    mock_resp.json.return_value = {"choices": [{"message": {"content": fake_json}}]}
+
+    mock_client = MagicMock()
+    mock_client.__enter__.return_value = mock_client
+    mock_client.__exit__.return_value = None
+    mock_client.post.return_value = mock_resp
+
+    with patch("engine.deepseek_composer.httpx.Client", return_value=mock_client):
+        comp = compose_with_deepseek(_sample_plan(), api_key="sk-test-deepseek")
+
+    assert len(comp.notes) == 3
+    midi_bytes = build_midi_bytes_from_deepseek(comp)
+    assert midi_bytes.startswith(b"MThd")
+
+    wav_out = render_composition_soft_epiano_wav(comp, tmp_path / "epiano.wav", duration_seconds=4.0)
+    assert wav_out.exists() and wav_out.stat().st_size > 10_000
