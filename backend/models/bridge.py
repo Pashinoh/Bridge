@@ -144,3 +144,6 @@ def ensure_bridge_tables(bind: Engine | Connection | None = None) -> None:
         tables=bridge_tables,
         checkfirst=True,
     )
+
+
+init_bridge_schema = ensure_bridge_tables

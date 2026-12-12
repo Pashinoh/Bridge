@@ -172,6 +172,8 @@ def normalize_and_validate_audio(
         )
 
     duration_raw = (probe.get("format") or {}).get("duration")
+    if duration_raw is None:
+        raise AudioValidationError("Could not determine audio duration.")
     try:
         duration_seconds = float(duration_raw)
     except (TypeError, ValueError) as exc:

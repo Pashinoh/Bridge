@@ -139,7 +139,13 @@ test("shouldTriggerBridgeOnEnd triggers ONLY on natural_end with valid pre-buffe
     true,
   );
 
-  for (const reason of ["manual_next", "manual_prev", "seek_to_end", "queue_edit"]) {
+  const reasons = /** @type {const} */ ([
+    "manual_next",
+    "manual_prev",
+    "seek_to_end",
+    "queue_edit",
+  ]);
+  for (const reason of reasons) {
     assert.equal(
       shouldTriggerBridgeOnEnd({
         autoplay: true,
