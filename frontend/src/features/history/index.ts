@@ -1,0 +1,1 @@
+export { BridgeHistoryView } from "./BridgeHistoryView";
