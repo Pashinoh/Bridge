@@ -75,3 +75,10 @@ desktop.ini
 # Local tooling indexes and OpenSpec artifacts
 /.codegraph/
 /openspec/
+
+# BEGIN oh-my-opencode-slim worktrees
+.slim/worktrees/
+.slim/worktrees.json
+# END oh-my-opencode-slim worktrees
+
+.slim/deepwork/
