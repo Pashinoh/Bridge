@@ -9,7 +9,7 @@
 
   Document                            Unified Project Specification
 
-  Version                             1.0
+  Version                             1.1
 
   Specification baseline              Hackday Dec Edition
 
@@ -1519,69 +1519,180 @@ planned judge interaction scenarios.
 All code subject to the Fresh Code rule must be written after 10:30 WIB
 on the event day. Confirm the exact competition rules before the event.
 
-The revised plan divides work into three parallel tracks.
+To ensure every team member contributes across **Engine, Backend, and
+Frontend** without Git merge conflicts while keeping **both VPS nodes
+under single-owner operational control**, execution uses a **Two-Wave
+Vertical Full-Stack Strategy**:
 
-## 14.1 Team Tracks
+-   **Wave 1 (Engine + Backend Focus):** All three engineers build
+    isolated audio/generation engine modules and their corresponding
+    FastAPI + PostgreSQL domains in parallel, while **Irfan** exclusively
+    provisions and operates both VPS 1 and VPS 2.
+-   **Wave 2 (Frontend + Integration Focus):** Once core APIs and engine
+    adapters are wired, all three engineers move into the React frontend
+    in parallel, each building the UI views that consume the exact
+    backend/engine domain they authored in Wave 1.
 
--   **Track A --- Infrastructure & Backend:** VPS 1, database, API,
-    storage, fallback, health checks.
--   **Track B --- Audio & AI Worker:** VPS 2, FFmpeg, Librosa, planner,
-    hosted provider, normalization.
--   **Track C --- Web Frontend & Player:** React/Vite, UI, player,
-    queue, generation status, Studio, Inspector.
+## 14.1 Team Roles and Vertical Ownership (3 Engineers)
 
-## 14.2 Schedule
+### Track 1 --- Irfan: VPS Infrastructure (VPS 1 & 2), Hosted AI Engine, Worker API & Studio/Inspector UI
 
-  ------------------------------------------------------------------------------------------
-  Time (WIB)     Milestone      Track A: Infra &   Track B: Audio & AI     Track C: Web
-                                Backend            Worker                  Frontend & Player
-  -------------- -------------- ------------------ ----------------------- -----------------
-  10:30--12:00   M0: Foundation Initialize repo,   Configure VPS 2, build  Initialize
-                                configure swap on  Python/FFmpeg/Librosa   React + Vite +
-                                both VPS, deploy   environment, configure  Tailwind +
-                                PostgreSQL,        health endpoint and     Zustand +
-                                FastAPI skeleton,  keep-alive check.       TanStack Query;
-                                Caddy/Nginx and                            build responsive
-                                TLS.                                       dark/light shell.
+-   **Infrastructure (Exclusive Ownership --- VPS 1 & VPS 2):**
+    -   Provision VPS 1 (Primary Node) and VPS 2 (Trial Worker),
+        configure 2 GB swap on both nodes, Docker Compose services,
+        PostgreSQL 16 container, and `/data/storage` volume.
+    -   Configure Caddy/Nginx reverse proxy, HTTPS/TLS, cron keep-alive
+        pings to VPS 2, server-side secrets, RAM/CPU monitoring, and
+        pre-warmed demo asset deployment.
+-   **Engine (`engine/ai_provider.py`, `engine/normalizer.py`):**
+    -   Implement the `MusicGenerationProvider` adapter for the Hosted
+        AI Music API (submit job, poll status, cancel, fetch audio).
+    -   Implement FFmpeg audio normalization (`44.1 kHz`, stereo,
+        `192 kbps`) and output stream validation (duration bounds,
+        non-empty stream, browser playability).
+-   **Backend (`worker/`, `backend/routers/internal.py`):**
+    -   Build the VPS 2 HTTP Worker service (`/health` and job execution
+        runner) and authorized signed-URL segment downloader.
+    -   Implement `POST /api/v1/internal/bridges/upload` protected by
+        `X-Worker-Secret`, plus production CORS and rate limiting.
+-   **Frontend --- Wave 2 (`frontend/src/features/inspector/`, `frontend/src/features/studio/`):**
+    -   Build the **AI Transition Inspector** (BPM of Song A & B,
+        key/scale estimates, energy curve, job/cache status, and honest
+        `Hosted AI` vs `MIDI/FluidSynth fallback` badge).
+    -   Build **Bridge Studio** (pair selector, duration/style/energy/
+        instrument parameters, generate/regenerate trigger, and preview
+        player).
+    -   *(Scoped specifically to two self-contained UI panels so Irfan
+        retains bandwidth for evening VPS deployment, TLS verification,
+        and demo cache pre-warming.)*
 
-  12:00--14:30   M1: Core       Implement          Implement 15-second     Implement
-                 Player         `tracks`,          segment trimming,       dual-deck player,
-                                `track_assets`,    Librosa analysis, and   queue,
-                                `bridge_jobs`,     JSON Transition         shuffle/repeat,
-                                `bridge_assets`;   Planner.                natural-end
-                                file                                       versus
-                                upload/download;                           manual-skip
-                                seed demo tracks.                          behavior.
+### Track 2 --- Arya: Audio Intelligence Engine, Library/Streaming API & App Shell/Library UI
 
-  14:30--17:30   M2: AI &       Implement          Integrate Hosted AI     Integrate library
-                 Fallback       MIDI/FluidSynth    Music API, FFmpeg       API and eager job
-                                fallback, job      normalization, and job  trigger; build
-                                polling, and       polling/claiming.       Song A → Bridge →
-                                internal asset                             Song B status and
-                                upload endpoint.                           pre-buffering.
+-   **Engine (`engine/analyzer.py`, `engine/planner.py`):**
+    -   Implement FFmpeg segment trimming (up to 15 seconds from Song A
+        outro and up to 15 seconds from Song B intro, handling short
+        tracks and boundary silence).
+    -   Implement Librosa audio analysis (BPM/tempo, key/scale estimate
+        with availability/confidence metadata, and energy profile).
+    -   Implement the deterministic JSON **Transition Planner** mapping
+        pair analysis + user settings into a structured generation plan
+        and prompt payload.
+-   **Backend (`backend/models/library.py`, `backend/routers/library.py`, `assets.py`, `analysis.py`, `demo.py`):**
+    -   Implement schema and CRUD for `tracks`, `track_assets`,
+        `audio_analyses`, `playlists`, and `playlist_tracks`.
+    -   Implement `/api/v1/library/*`, `/api/v1/assets/*`, and
+        `/api/v1/analysis/*`: local audio upload, metadata extraction,
+        `/data/storage` streaming with **HTTP Range (`206 Partial
+        Content`)** support, and short-lived signed download URLs for
+        VPS 2.
+    -   Implement the **One-Click Guest Demo** playlist seeding and
+        read-only session endpoint.
+-   **Frontend --- Wave 2 (`frontend/src/components/layout/`, `frontend/src/features/library/`, `frontend/src/features/demo/`):**
+    -   Build the Apple-Music-inspired responsive **App Shell** (desktop
+        sidebar, mobile compact navigation, dark/light themes).
+    -   Build the **One-Click Guest Demo** entry point, **Home**,
+        **Library** (browser file picker local import, track cards/table,
+        artwork fallback, search/sort), and **Playlists** views.
 
-  17:30--20:00   M3: Studio &   Implement 3-second Test generation across  Build Bridge
-                 UX             fast-fail,         demo pairs, tune        Studio, Bridge
-                                stale-job          prompts/parameters,     History, and AI
-                                invalidation, and  validate output         Transition
-                                pair-based cache   duration and format.    Inspector.
-                                reuse.                                     
+### Track 3 --- Yordan: MIDI Fallback Engine, Bridge Job Orchestrator API & Dual-Deck Player/Queue UI
 
-  20:00--21:30   M4: Hardening  Pre-warm demo      Clean temporary files   Test seek-to-end,
-                                cache, measure     after each job; test    Next during
-                                RAM/swap,          worker/provider         Bridge, worker
-                                configure CORS and failure.                outage, and
-                                rate limits.                               mobile
-                                                                           responsiveness.
+-   **Engine (`engine/midi_fallback.py`):**
+    -   Implement the deterministic **MIDI + FluidSynth Fallback
+        Engine**: generate harmonic MIDI chord/melody events from the
+        JSON Transition Plan and synthesize audio locally on VPS 1 using
+        FluidSynth and an installed SoundFont (`.sf2`), piped through the
+        shared normalizer/validator.
+-   **Backend (`backend/models/bridge.py`, `backend/routers/bridge_jobs.py`, `backend/services/orchestrator.py`):**
+    -   Implement schema and endpoints for `transition_plans`,
+        `bridge_jobs`, and `bridge_assets` (`POST/GET/cancel
+        /api/v1/bridge/jobs`, `GET /api/v1/bridge/assets/{asset_id}`).
+    -   Implement PostgreSQL `SKIP LOCKED` job claiming, **Pair-based
+        Cache Reuse** (`generation_parameters_hash`), and server-side
+        **Stale-Job Invalidation** (*Latest Target Wins*).
+    -   Implement the **3-second Fast-Fail** dispatcher: probe VPS 2
+        `/health` (3 s timeout); on timeout or provider error, route
+        immediately to `midi_fallback.py` on VPS 1 so playback is never
+        blocked.
+-   **Frontend --- Wave 2 (`frontend/src/features/player/`, `frontend/src/features/queue/`, `frontend/src/features/history/`):**
+    -   Build the **Dual-Deck Web Audio Player** (`AudioContext` +
+        `GainNode` ~2-second micro-crossfade, Blob URL pre-buffering at
+        least 15 seconds before Song A ends, and explicit Blob/buffer
+        cleanup).
+    -   Enforce all **Playback & State Rules** (Section 5): trigger
+        Bridge only on *Natural End* with Autoplay ON and a different
+        next track; bypass Bridge on *Manual Next/Previous*, *Repeat
+        One*, *Autoplay Off*, and *Seek-to-End (≥99%)*; enforce *Latest
+        Target Wins* on queue edits or shuffle.
+    -   Build persistent **Now Playing** (bottom bar + mobile
+        full-screen), **Queue** drawer/bottom sheet (reorder, shuffle,
+        repeat), **Bridge History**, and record the 2--3 minute backup
+        demo video.
 
-  21:30--22:30   M5: Submission Verify public URL  Confirm prepared Bridge Record a 2--3
-                                and Guest Demo;    assets and              minute backup
-                                coordinate final   provider/fallback       demo showing AI
-                                submission.        status.                 transition and
-                                                                           Inspector.
-  ------------------------------------------------------------------------------------------
+## 14.2 Conflict-Free Repository Ownership Map
 
-## 14.3 Scope Control
+``` text
+bridge/
+├── infra/                           # Irfan  — Docker Compose, Caddyfile, VPS swap & deploy scripts
+├── worker/                          # Irfan  — VPS 2 HTTP worker (/health, job execution client)
+├── engine/
+│   ├── ai_provider.py               # Irfan  — MusicGenerationProvider adapter (Hosted AI Music API)
+│   ├── normalizer.py                # Irfan  — FFmpeg 44.1kHz/stereo/192k normalizer & validator
+│   ├── analyzer.py                  # Arya   — FFmpeg 15s outro/intro trimmer & Librosa analyzer
+│   ├── planner.py                   # Arya   — Deterministic JSON Transition Planner
+│   └── midi_fallback.py             # Yordan — MIDI progression generator & FluidSynth renderer
+├── backend/
+│   ├── core/ & db.py                # Shared — Initialized together in M0 (config, DB session, schemas)
+│   ├── models/library.py            # Arya   — tracks, track_assets, audio_analyses, playlists
+│   ├── models/bridge.py             # Yordan — transition_plans, bridge_jobs, bridge_assets
+│   ├── routers/internal.py          # Irfan  — POST /api/v1/internal/bridges/upload (X-Worker-Secret)
+│   ├── routers/library.py           # Arya   — /library, /assets (HTTP Range), /analysis, /demo
+│   ├── routers/bridge_jobs.py       # Yordan — /bridge/jobs, /bridge/assets
+│   └── services/orchestrator.py     # Yordan — SKIP LOCKED queue, cache lookup, 3s fast-fail
+└── frontend/src/
+    ├── api/ & stores/               # Shared — Locked in M0/M2 (REST client, usePlayerStore contract)
+    ├── components/layout/           # Arya   — AppShell, Sidebar, MobileNav, ThemeProvider
+    ├── features/demo/ & library/    # Arya   — Guest Demo, Home, Library import, Playlists
+    ├── features/player/ & queue/    # Yordan — Dual-Deck Web Audio engine, Now Playing, Queue, History
+    └── features/studio/ & inspector/# Irfan  — Bridge Studio & AI Transition Inspector
+```
+
+## 14.3 Cross-Track Integration Contracts
+
+Only three narrow interfaces connect the tracks:
+
+1.  **Analyzer/Planner → Orchestrator & AI/MIDI Engines (Arya ↔ Yordan &
+    Irfan):**
+    -   `analyze_segment(audio_path) -> AudioAnalysisResult` and
+        `build_transition_plan(song_a, song_b, params) -> TransitionPlanPayload`
+        produce a fixed Pydantic/JSON contract consumed identically by
+        Irfan's `MusicGenerationProvider` and Yordan's
+        `render_midi_fallback(plan)`.
+2.  **Job Orchestrator ↔ VPS 2 Worker (Yordan ↔ Irfan):**
+    -   Yordan's orchestrator checks `GET <VPS2_URL>/health` (3-second
+        timeout). When healthy, VPS 2 claims/runs the job using
+        Arya's signed segment URLs and uploads normalized audio to
+        Irfan's `POST /api/v1/internal/bridges/upload`; otherwise
+        Yordan invokes `render_midi_fallback(plan)` locally on VPS 1.
+3.  **Shared Frontend Store ↔ Feature Modules (All Three in Wave 2):**
+    -   A single Zustand store contract (`currentTrack`, `nextTrack`,
+        `queue`, `playbackState`, `activeBridgeJob`, `activeBridgeAsset`)
+        lets Arya trigger playback from Library/Demo, Yordan drive the
+        Dual-Deck audio graph and queue transitions, and Irfan display
+        live job/analysis telemetry in Studio & Inspector without
+        editing the same component files.
+
+## 14.4 Revised Two-Wave Schedule (Active Sprint: 13:30--22:30 WIB)
+
+| Time (WIB) | Milestone | Irfan (VPS 1&2 + AI Engine + Studio/Inspector) | Arya (Audio DSP + Library BE + Shell/Library FE) | Yordan (MIDI Engine + Job BE + Player/Queue FE) |
+| :--- | :--- | :--- | :--- | :--- |
+| **13:30--14:15** | **M0: Repo & Contracts** | Initialize monorepo skeleton; configure 2 GB swap, Docker, and PostgreSQL 16 on VPS 1 & VPS 2. | Lock DB models (`tracks`, `track_assets`, `audio_analyses`) and `TransitionPlanPayload` JSON schema. | Lock DB models (`transition_plans`, `bridge_jobs`, `bridge_assets`) and `/api/v1/bridge/jobs` contract. |
+| **14:15--16:45** | **M1: Wave 1 --- Engine & Backend** | Build `ai_provider.py`, `normalizer.py` (FFmpeg `44.1k/192k`), VPS 2 `/health` & job runner, and `/internal/bridges/upload`. | Build FFmpeg 15s trimmer, Librosa `analyzer.py`, `planner.py`, and `/library`, `/assets` (HTTP Range `206`), signed URLs. | Build `midi_fallback.py` (MIDI + FluidSynth `.sf2`), `orchestrator.py` (`SKIP LOCKED`, cache hash, stale invalidation, 3s fast-fail). |
+| **16:45--17:45** | **M2: Backend Integration & Early Deploy** | Deploy PostgreSQL, FastAPI Core, and Worker to VPS 1 & VPS 2 with Caddy + HTTPS; test VPS 1 ↔ VPS 2 upload flow. | Wire analyzer/planner into upload & demo seed flow; expose `/demo` Guest Demo playlist API; seed 4--5 license-safe tracks. | Connect orchestrator end-to-end with VPS 2 worker and local FluidSynth fallback; verify fast-fail switchover. |
+| **17:45--20:15** | **M3: Wave 2 --- Frontend Sprint (All 3)** | Build **AI Transition Inspector** & **Bridge Studio** UI; pre-warm and validate all consecutive demo Bridge assets on VPS. | Build responsive **App Shell** (desktop/mobile, dark/light), **One-Click Guest Demo**, **Home**, and **Library** local file import. | Build **Dual-Deck Web Audio Player** (`AudioContext`/`GainNode` crossfade, 15s Blob pre-buffer), **Now Playing**, **Queue**, & **History**. |
+| **20:15--21:30** | **M4: Full Merge & Hardening** | Simulate VPS 2 outage (confirm ≤3s fallback), measure RAM/swap under load, enable strict CORS, rate limits, & temp file cleanup. | Verify Guest Demo zero-login entry, local file metadata edge cases, and mobile layout responsiveness across screens. | Test *Natural End* vs *Manual Skip*, *Seek-to-End (≥99%)*, *Next during Bridge*, and rapid queue shuffle (*Latest Target Wins*). |
+| **21:30--22:30** | **M5: Backup Video & Submission** | Verify public HTTPS URL stability, pre-warmed cache hits, and VPS health for judging window. | Finalize README/submission notes and run final judge walkthrough checklist on desktop & mobile. | Record 2--3 minute backup demo video showcasing Guest Demo, AI Bridge, MIDI fallback, and Inspector; submit before 22:30 WIB. |
+
+## 14.5 Scope Control
 
 If time is running out, prioritize in this order:
 
@@ -1868,6 +1979,12 @@ This document is the consolidated specification baseline for Bridge. Any
 later change to product scope, playback rules, architecture, provider
 strategy, infrastructure, or acceptance criteria should update this
 document so that implementation and evaluation remain aligned.
+
+-   **v1.1 (12 Dec 2026):** Updated Section 14 to a Two-Wave Vertical
+    Full-Stack execution plan across **Irfan**, **Arya**, and
+    **Yordan**, assigning each engineer dedicated Engine, Backend, and
+    Frontend modules while consolidating VPS 1 & VPS 2 infrastructure
+    ownership under **Irfan**.
 
 When a decision is not yet validated, record it as an assumption or risk
 rather than silently treating it as a guaranteed capability.
