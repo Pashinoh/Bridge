@@ -639,33 +639,13 @@ def complete_job_with_local_asset(
     return get_job_with_relations(db, job.id)
 
 
-async def dispatch_bridge_job(
+async def _execute_local_midi_fallback(
     job_id: uuid.UUID,
+    plan_payload: TransitionPlanPayload,
     session_factory: Any,
-    settings: Settings | None = None,
+    cfg: Settings,
 ) -> None:
-    """Claim a queued BridgeJob, probe VPS 2 (3s fast-fail), or render MIDI fallback on VPS 1."""
-    cfg = settings or get_settings()
-
-    with session_factory() as db:
-        claimed = claim_next_bridge_job(db, job_id=job_id)
-        if claimed is None or claimed.transition_plan is None:
-            return
-        plan_payload = TransitionPlanPayload.model_validate(claimed.transition_plan.plan_payload)
-        job_snapshot = claimed
-
-    accepted_by_worker = await _try_dispatch_to_worker(job_snapshot, plan_payload, cfg)
-    if accepted_by_worker:
-        with session_factory() as db:
-            job = db.get(BridgeJob, job_id)
-            if job and job.status == BridgeJobStatus.PROCESSING.value:
-                job.provider = cfg.ai_provider
-                job.progress = 45
-                job.updated_at = _utcnow()
-                db.commit()
-        return
-
-    # Fast-fail fallback to deterministic MIDI + FluidSynth on VPS 1.
+    """Render MIDI/FluidSynth fallback locally on VPS 1 and record completed asset."""
     asset_id = uuid.uuid4()
     relative_path = f"bridges/{asset_id}.mp3"
     output_path = resolve_storage_path(cfg.storage_root, relative_path)
@@ -707,3 +687,63 @@ async def dispatch_bridge_job(
             generator_source=rendered.generator_source,
             storage_root=cfg.storage_root,
         )
+
+
+async def dispatch_bridge_job(
+    job_id: uuid.UUID,
+    session_factory: Any,
+    settings: Settings | None = None,
+    *,
+    worker_completion_timeout_seconds: float | None = None,
+    poll_interval_seconds: float = 1.5,
+) -> None:
+    """Claim a queued BridgeJob, probe VPS 2 (3s fast-fail), or render MIDI fallback on VPS 1."""
+    cfg = settings or get_settings()
+
+    with session_factory() as db:
+        claimed = claim_next_bridge_job(db, job_id=job_id)
+        if claimed is None or claimed.transition_plan is None:
+            return
+        plan_payload = TransitionPlanPayload.model_validate(claimed.transition_plan.plan_payload)
+        job_snapshot = claimed
+
+    accepted_by_worker = await _try_dispatch_to_worker(job_snapshot, plan_payload, cfg)
+    if accepted_by_worker:
+        with session_factory() as db:
+            job = db.get(BridgeJob, job_id)
+            if job and job.status == BridgeJobStatus.PROCESSING.value:
+                job.provider = cfg.ai_provider
+                job.progress = 45
+                job.updated_at = _utcnow()
+                db.commit()
+
+        # Watchdog: ensure playback is never stranded if VPS 2 fails asynchronously after 202.
+        max_wait = (
+            worker_completion_timeout_seconds
+            if worker_completion_timeout_seconds is not None
+            else max(15.0, float(cfg.ai_provider_timeout_seconds) + 5.0)
+        )
+        deadline = asyncio.get_running_loop().time() + max_wait
+        while asyncio.get_running_loop().time() < deadline:
+            await asyncio.sleep(poll_interval_seconds)
+            with session_factory() as db:
+                current = db.get(BridgeJob, job_id)
+                if current is None or current.status in {
+                    BridgeJobStatus.COMPLETED.value,
+                    BridgeJobStatus.CANCELLED.value,
+                    BridgeJobStatus.EXPIRED.value,
+                }:
+                    return
+                if current.status == BridgeJobStatus.FAILED.value:
+                    break
+
+        logger.warning(
+            "Worker job %s did not upload within %.1fs; activating MIDI fallback.",
+            job_id,
+            max_wait,
+        )
+        await _execute_local_midi_fallback(job_id, plan_payload, session_factory, cfg)
+        return
+
+    # Fast-fail fallback to deterministic MIDI + FluidSynth on VPS 1.
+    await _execute_local_midi_fallback(job_id, plan_payload, session_factory, cfg)

@@ -11,6 +11,7 @@ from sqlalchemy import desc, inspect, select
 from sqlalchemy.orm import Session, joinedload, sessionmaker
 
 from backend.core.config import Settings, get_settings
+from backend.core.rate_limit import rate_limit_bridge_jobs
 from backend.db import get_db
 from backend.models.bridge import BridgeAsset, BridgeJob, ensure_bridge_tables
 from backend.schemas.bridge import (
@@ -44,7 +45,7 @@ def _ensure_tables(db: Session) -> None:
         ensure_bridge_tables(bind)
 
 
-@router.post("/jobs", response_model=BridgeJobResponse)
+@router.post("/jobs", response_model=BridgeJobResponse, dependencies=[Depends(rate_limit_bridge_jobs)])
 def create_bridge_job(
     payload: BridgeJobCreateRequest,
     background_tasks: BackgroundTasks,

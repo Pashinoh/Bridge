@@ -6,12 +6,17 @@ import asyncio
 import hmac
 import logging
 import shutil
+import tempfile
+from pathlib import Path
+from urllib.parse import urlparse
 from uuid import UUID
 
+import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, status
 from pydantic import BaseModel
 
-from engine.contracts import TransitionPlanPayload
+from engine.analyzer import analyze_segment
+from engine.contracts import AudioAnalysisResult, TransitionPlanPayload
 from worker.config import WorkerSettings, get_worker_settings
 from worker.runner import WorkerExecutionError, WorkerJobRunner
 
@@ -35,6 +40,12 @@ class WorkerExecuteRequest(BaseModel):
     upload_url: str
     source_segment_url: str | None = None
     target_segment_url: str | None = None
+
+
+class WorkerAnalyzeRequest(BaseModel):
+    track_id: str
+    asset_version: str
+    download_url: str
 
 
 def verify_worker_secret(
@@ -120,3 +131,68 @@ async def cancel_job(
     """Best-effort cancellation for an in-flight worker job."""
     cancelled = await runner.cancel_job(job_id)
     return {"job_id": str(job_id), "cancelled": cancelled}
+
+
+def _infer_audio_suffix(download_url: str, content_type: str, payload: bytes) -> str:
+    ct = content_type.split(";")[0].strip().lower()
+    ct_map = {
+        "audio/wav": ".wav",
+        "audio/x-wav": ".wav",
+        "audio/wave": ".wav",
+        "audio/mpeg": ".mp3",
+        "audio/mp3": ".mp3",
+        "audio/flac": ".flac",
+        "audio/ogg": ".ogg",
+        "audio/mp4": ".m4a",
+        "audio/aac": ".aac",
+        "audio/webm": ".webm",
+    }
+    if ct in ct_map:
+        return ct_map[ct]
+    if payload[:4] == b"RIFF" and payload[8:12] == b"WAVE":
+        return ".wav"
+    if payload[:4] == b"fLaC":
+        return ".flac"
+    if payload[:4] == b"OggS":
+        return ".ogg"
+    return Path(urlparse(download_url).path).suffix or ".mp3"
+
+
+@app.post(
+    "/analyze",
+    response_model=AudioAnalysisResult,
+    dependencies=[Depends(verify_worker_secret)],
+)
+async def analyze_audio_remote(
+    payload: WorkerAnalyzeRequest,
+) -> AudioAnalysisResult:
+    """Download an authorized audio segment via signed URL and run Librosa analysis."""
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            resp = await client.get(payload.download_url)
+    except httpx.HTTPError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Failed to fetch signed audio segment.",
+        ) from exc
+
+    if resp.status_code != 200 or not resp.content:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Signed segment download returned HTTP {resp.status_code}.",
+        )
+
+    suffix = _infer_audio_suffix(
+        payload.download_url,
+        resp.headers.get("content-type", ""),
+        resp.content,
+    )
+    with tempfile.TemporaryDirectory(prefix="bridge_worker_analyze_") as tmp_dir:
+        target_path = Path(tmp_dir) / f"source{suffix}"
+        target_path.write_bytes(resp.content)
+        return await asyncio.to_thread(
+            analyze_segment,
+            target_path,
+            payload.track_id,
+            payload.asset_version,
+        )

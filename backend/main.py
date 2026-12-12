@@ -1,10 +1,19 @@
 """Bridge Core FastAPI application entrypoint."""
 
+from __future__ import annotations
+
+import logging
+import shutil
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from backend.core.config import get_settings
-from backend.db import check_db_health
+from backend.db import check_db_health, engine
+from backend.models.bridge import ensure_bridge_tables
+from backend.models.library import ensure_library_tables
 from backend.routers import (
     analysis,
     assets,
@@ -14,13 +23,34 @@ from backend.routers import (
     library,
 )
 
+logger = logging.getLogger("bridge.core")
 settings = get_settings()
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    """Initialize local storage directories and idempotent database schema on startup."""
+    try:
+        (settings.storage_root / "tracks").mkdir(parents=True, exist_ok=True)
+        (settings.storage_root / "bridges").mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        logger.warning("Could not initialize storage directories under %s: %s", settings.storage_root, exc)
+
+    try:
+        ensure_library_tables(engine)
+        ensure_bridge_tables(engine)
+    except Exception as exc:
+        logger.warning("Skipping startup DB schema check (%s)", exc)
+
+    yield
+
 
 app = FastAPI(
     title="Bridge Core API",
     version="0.1.0",
     docs_url="/api/docs",
     openapi_url="/api/openapi.json",
+    lifespan=lifespan,
 )
 
 app.add_middleware(
@@ -35,11 +65,16 @@ app.add_middleware(
 @app.get("/health")
 def health() -> dict[str, object]:
     """Primary node health check."""
+    cfg = get_settings()
     db_ok = check_db_health()
+    storage_ok = cfg.storage_root.exists() or cfg.storage_root.parent.exists()
     return {
         "status": "ok" if db_ok else "degraded",
         "service": "bridge-core",
         "database": "connected" if db_ok else "unreachable",
+        "storage_ready": storage_ok,
+        "fluidsynth": shutil.which("fluidsynth") is not None,
+        "soundfont_ready": cfg.soundfont_path.is_file(),
     }
 
 

@@ -14,6 +14,7 @@ from sqlalchemy import inspect, select
 from sqlalchemy.orm import Session, joinedload
 
 from backend.core.config import Settings, get_settings
+from backend.core.rate_limit import rate_limit_uploads
 from backend.db import get_db
 from backend.models.library import Track, TrackAsset, ensure_library_tables
 from backend.schemas.library import SignedUrlResponse, TrackAssetResponse
@@ -50,7 +51,12 @@ def _ensure_tables(db: Session) -> None:
         ensure_library_tables(bind)
 
 
-@router.post("/upload", response_model=TrackExtendedResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/upload",
+    response_model=TrackExtendedResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(rate_limit_uploads)],
+)
 async def upload_audio_asset(
     file: UploadFile = File(...),
     title: str | None = Form(default=None),
