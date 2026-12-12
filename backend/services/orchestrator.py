@@ -25,6 +25,7 @@ from backend.schemas.bridge import (
 from backend.services.storage import resolve_storage_path, sign_asset_download_url
 from engine.contracts import (
     AudioAnalysisResult,
+    AudioSegmentMetadata,
     AvailabilityStatus,
     BridgeStyle,
     EnergyDirection,
@@ -128,6 +129,13 @@ def _lookup_track_analysis(
             energy_profile = None
             if isinstance(row.energy_data, dict) and "mean_energy" in row.energy_data:
                 energy_profile = EnergyProfile.model_validate(row.energy_data)
+            intro_seg = None
+            outro_seg = None
+            if isinstance(row.segment_metadata, dict):
+                if isinstance(row.segment_metadata.get("intro"), dict):
+                    intro_seg = AudioSegmentMetadata.model_validate(row.segment_metadata["intro"])
+                if isinstance(row.segment_metadata.get("outro"), dict):
+                    outro_seg = AudioSegmentMetadata.model_validate(row.segment_metadata["outro"])
             analysis_result = AudioAnalysisResult(
                 track_id=str(track_id),
                 asset_version=row.asset_version or asset_version,
@@ -139,6 +147,8 @@ def _lookup_track_analysis(
                 scale=row.scale,
                 key_confidence=row.key_confidence,
                 energy_profile=energy_profile,
+                intro_segment=intro_seg,
+                outro_segment=outro_seg,
             )
 
     return analysis_result, signed_ref

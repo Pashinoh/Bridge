@@ -221,6 +221,14 @@ def test_upload_endpoint_respects_rate_limiter_reset(tmp_path: Path) -> None:
     app.dependency_overrides[get_settings] = lambda: cfg
     try:
         with TestClient(app) as client:
+            # Seed demo content via internal endpoint (controlled/provisioning path)
+            seed_resp = client.post(
+                "/api/v1/demo/seed?reset=false",
+                headers={"X-Worker-Secret": "change_me_worker_secret_hex"},
+            )
+            assert seed_resp.status_code == 200
+
+            # Now the public read endpoint should return the seeded demo (read-only)
             resp = client.get("/api/v1/demo")
             assert resp.status_code == 200
             assert resp.json()["prewarmed_pairs"] == 4

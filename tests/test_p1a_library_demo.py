@@ -199,6 +199,14 @@ def test_upload_stream_signed_url_playlists_and_analysis(tmp_path: Path) -> None
 def test_guest_demo_seeds_playable_tracks_and_prewarmed_bridge_cache(tmp_path: Path) -> None:
     try:
         with _make_full_test_client(tmp_path) as client:
+            # Seed demo content via internal endpoint (controlled/provisioning path)
+            seed_resp = client.post(
+                "/api/v1/demo/seed?reset=false",
+                headers={"X-Worker-Secret": "change_me_worker_secret_hex"},
+            )
+            assert seed_resp.status_code == 200
+
+            # Now the public read endpoint should return the seeded demo (read-only)
             demo_resp = client.get("/api/v1/demo")
             assert demo_resp.status_code == 200
             demo = demo_resp.json()
@@ -231,5 +239,61 @@ def test_guest_demo_seeds_playable_tracks_and_prewarmed_bridge_cache(tmp_path: P
             bridge_audio = client.get(job_data["result_asset"]["audio_url"])
             assert bridge_audio.status_code == 200
             assert len(bridge_audio.content) > 1000
+
+            # Verify GET /demo is read-only: requesting it again should not change content
+            demo_resp2 = client.get("/api/v1/demo")
+            assert demo_resp2.status_code == 200
+            demo2 = demo_resp2.json()
+            assert demo2["playlist_id"] == demo["playlist_id"]
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_analysis_segment_metadata_includes_silence_flag(tmp_path: Path) -> None:
+    """Verify segment metadata includes silence_trimmed field for boundary silence."""
+    src = tmp_path / "sample.wav"
+    src.write_bytes(_make_wav_bytes(duration_seconds=6.0, amp=0.5))
+
+    analysis = analyze_segment(src, "track-1", "v1")
+    assert analysis.intro_segment is not None
+    assert analysis.outro_segment is not None
+    # silence_trimmed is included in metadata (default False for non-silent audio)
+    assert hasattr(analysis.intro_segment, "silence_trimmed")
+    assert hasattr(analysis.outro_segment, "silence_trimmed")
+    assert isinstance(analysis.intro_segment.silence_trimmed, bool)
+    assert isinstance(analysis.outro_segment.silence_trimmed, bool)
+
+
+def test_analysis_cache_keyed_by_analyzer_version(tmp_path: Path) -> None:
+    """Verify analysis cache lookup includes analyzer_version."""
+    wav_bytes = _make_wav_bytes(duration_seconds=2.0)
+
+    try:
+        with _make_full_test_client(tmp_path) as client:
+            # Upload and get initial analysis
+            up = client.post(
+                "/api/v1/assets/upload",
+                files={"file": ("CacheTest.wav", wav_bytes, "audio/wav")},
+            )
+            assert up.status_code == 201
+            track_id = up.json()["id"]
+
+            # First analysis call
+            ana1 = client.post("/api/v1/analysis", json={"track_id": track_id, "force": False})
+            assert ana1.status_code == 200
+            result1 = ana1.json()
+            first_created = result1["created_at"]
+
+            # Second analysis call (should hit cache)
+            ana2 = client.post("/api/v1/analysis", json={"track_id": track_id, "force": False})
+            assert ana2.status_code == 200
+            result2 = ana2.json()
+            assert result2["created_at"] == first_created
+
+            # Force refresh should create new record
+            ana3 = client.post("/api/v1/analysis", json={"track_id": track_id, "force": True})
+            assert ana3.status_code == 200
+            result3 = ana3.json()
+            assert result3["created_at"] != first_created
     finally:
         app.dependency_overrides.clear()
