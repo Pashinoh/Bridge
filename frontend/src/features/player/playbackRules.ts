@@ -24,18 +24,10 @@ export type BridgeStatusLabel =
   | "Transition unavailable"
   | "Preparing next track";
 
-export interface TrackWithNestedAsset extends Track {
-  asset?: {
-    stream_url?: string;
-  } | null;
-}
-
 /** Resolve streamable URL across both flat Track contracts and nested TrackResponse payloads. */
 export function resolveTrackStreamUrl(track: Track | null | undefined): string | null {
   if (!track) return null;
-  if (track.stream_url) return track.stream_url;
-  const nested = (track as TrackWithNestedAsset).asset;
-  return nested?.stream_url ?? null;
+  return track.stream_url ?? track.asset?.stream_url ?? null;
 }
 
 /** Classify whether a user seek near the end (>= 99%) must bypass Bridge playback. */

@@ -1,4 +1,4 @@
-/** Frozen Phase 0 TypeScript contracts aligned with backend/schemas & engine/contracts. */
+/** Synchronized TypeScript contracts aligned with backend/schemas & engine/contracts. */
 
 export type AvailabilityStatus = "available" | "partial" | "unavailable";
 export type EnergyDirection = "low_to_high" | "high_to_low" | "stable";
@@ -19,9 +19,20 @@ export type PlaybackState =
   | "PLAYING_SONG"
   | "PAUSED"
   | "SEEKING"
-  | "PLAY_BRIDGE";
+  | "NATURAL_END"
+  | "PLAY_BRIDGE"
+  | "FALLBACK_OR_SKIP";
 
 export type RepeatMode = "off" | "one" | "all";
+
+export interface AudioSegmentMetadata {
+  segment_type: string;
+  start_ms: number;
+  end_ms: number;
+  duration_ms: number;
+  silence_trimmed: boolean;
+  storage_ref: string | null;
+}
 
 export interface AudioAnalysisResult {
   track_id: string;
@@ -39,6 +50,20 @@ export interface AudioAnalysisResult {
     outro_energy: number | null;
     curve: number[];
   } | null;
+  intro_segment?: AudioSegmentMetadata | null;
+  outro_segment?: AudioSegmentMetadata | null;
+}
+
+export interface TrackAsset {
+  id: string;
+  track_id: string;
+  mime_type: string;
+  file_size: number;
+  checksum: string;
+  sample_rate: number | null;
+  channels: number | null;
+  stream_url: string;
+  created_at: string;
 }
 
 export interface Track {
@@ -50,12 +75,43 @@ export interface Track {
   artwork_url: string | null;
   source_type: string;
   stream_url?: string;
+  asset?: TrackAsset | null;
   analysis?: AudioAnalysisResult | null;
+  is_favorite?: boolean;
+  play_count?: number;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface Playlist {
+  id: string;
+  name: string;
+  description: string;
+  is_demo: boolean;
+  tracks: Track[];
+}
+
+export interface GuestDemoResponse {
+  playlist_id: string;
+  name: string;
+  tracks: Track[];
+  prewarmed_pairs: number;
+}
+
+export interface AnalysisResponse {
+  id: string;
+  track_id: string;
+  result: AudioAnalysisResult;
+  created_at: string;
 }
 
 export interface TransitionPlanPayload {
   source_track_id: string;
   target_track_id: string;
+  source_asset_version?: string;
+  target_asset_version?: string;
+  source_segment_ref?: string | null;
+  target_segment_ref?: string | null;
   source_bpm: number | null;
   target_bpm: number | null;
   bridge_bpm: number;
@@ -68,6 +124,7 @@ export interface TransitionPlanPayload {
   style: BridgeStyle;
   instruments: string[];
   prompt: string;
+  generation_parameters?: Record<string, unknown>;
   planner_version: string;
 }
 
