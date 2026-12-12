@@ -185,6 +185,18 @@ def test_worker_health_and_secret_guard() -> None:
             },
         )
         assert unauth.status_code == 401
+
+        async_accepted = client.post(
+            "/jobs/run",
+            headers={"X-Worker-Secret": "top-secret"},
+            json={
+                "job_id": str(uuid4()),
+                "plan": _sample_plan().model_dump(),
+                "upload_url": "http://localhost:8000/api/v1/internal/bridges/upload",
+            },
+        )
+        assert async_accepted.status_code == 202
+        assert async_accepted.json()["status"] == "accepted"
     finally:
         worker_app.dependency_overrides.clear()
 
