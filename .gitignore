@@ -1,0 +1,77 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+.yarn/cache/
+.yarn/install-state.gz
+
+# Build output and frontend caches
+dist/
+build/
+.vite/
+.cache/
+.turbo/
+.eslintcache
+coverage/
+playwright-report/
+test-results/
+blob-report/
+.playwright/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.pyre/
+.ruff_cache/
+.hypothesis/
+.coverage
+.coverage.*
+htmlcov/
+*.egg-info/
+.eggs/
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+
+# Local databases
+*.db
+*.sqlite
+*.sqlite3
+
+# Runtime data and generated media
+/data/
+/storage/
+/uploads/
+/generated/
+/artifacts/
+/backend/data/
+/worker/data/
+logs/
+*.log
+tmp/
+temp/
+
+# IDE and editor state
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Operating system
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Local tooling indexes and OpenSpec artifacts
+/.codegraph/
+/openspec/
