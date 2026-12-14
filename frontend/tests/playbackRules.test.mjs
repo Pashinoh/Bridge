@@ -5,6 +5,7 @@ import {
   classifySeekIntent,
   getHonestBridgeStatus,
   isBridgeAssetValidForPair,
+  resolveConsumedBlobCleanup,
   resolveNextTrackIndex,
   resolvePreviousTrackIndex,
   resolveTrackStreamUrl,
@@ -214,6 +215,31 @@ test("shouldTriggerBridgeOnEnd triggers ONLY on natural_end with valid pre-buffe
     }),
     false,
   );
+});
+
+test("consumed blob cleanup releases the consumed URL without clobbering a newer pre-buffer", () => {
+  // The stored blob was replaced while the fade ran: revoke the consumed one, keep the new one.
+  assert.deepEqual(resolveConsumedBlobCleanup("blob:new", "blob:old"), {
+    revokeUrl: "blob:old",
+    clearStoredBlob: false,
+  });
+
+  // The stored blob is still the consumed one: revoke and clear it.
+  assert.deepEqual(resolveConsumedBlobCleanup("blob:same", "blob:same"), {
+    revokeUrl: "blob:same",
+    clearStoredBlob: true,
+  });
+
+  assert.deepEqual(resolveConsumedBlobCleanup(null, null), {
+    revokeUrl: null,
+    clearStoredBlob: true,
+  });
+
+  // Only blob URLs are revoked; remote URLs are left to the browser.
+  assert.deepEqual(resolveConsumedBlobCleanup("blob:new", "https://cdn.test/a.mp3"), {
+    revokeUrl: null,
+    clearStoredBlob: false,
+  });
 });
 
 test("getHonestBridgeStatus identifies MIDI fallback honestly and waits for pre-buffering", () => {

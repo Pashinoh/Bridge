@@ -404,8 +404,14 @@ def test_bridge_router_endpoints_and_http_range_streaming(tmp_path: Path) -> Non
                 )
                 assert bad_resp.status_code == 422
 
-                track_a = str(uuid.uuid4())
-                track_b = str(uuid.uuid4())
+                track_a = client.post(
+                    "/api/v1/library/tracks",
+                    json={"title": "Bridge Source", "duration_ms": 1000},
+                ).json()["id"]
+                track_b = client.post(
+                    "/api/v1/library/tracks",
+                    json={"title": "Bridge Target", "duration_ms": 1000},
+                ).json()["id"]
                 create_resp = client.post(
                     "/api/v1/bridge/jobs",
                     json={"source_track_id": track_a, "target_track_id": track_b},

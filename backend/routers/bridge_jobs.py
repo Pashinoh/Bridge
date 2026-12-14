@@ -14,6 +14,7 @@ from backend.core.config import Settings, get_settings
 from backend.core.rate_limit import rate_limit_bridge_jobs
 from backend.db import get_db
 from backend.models.bridge import BridgeAsset, BridgeJob, ensure_bridge_tables
+from backend.models.library import Track, ensure_library_tables
 from backend.schemas.bridge import (
     BridgeAssetResponse,
     BridgeJobCreateRequest,
@@ -43,6 +44,8 @@ def _ensure_tables(db: Session) -> None:
     bind = db.get_bind()
     if not inspect(bind).has_table("bridge_jobs"):
         ensure_bridge_tables(bind)
+    if not inspect(bind).has_table("tracks"):
+        ensure_library_tables(bind)
 
 
 @router.post("/jobs", response_model=BridgeJobResponse, dependencies=[Depends(rate_limit_bridge_jobs)])
@@ -60,6 +63,15 @@ def create_bridge_job(
         )
 
     _ensure_tables(db)
+    if any(
+        db.get(Track, track_id) is None
+        for track_id in (payload.source_track_id, payload.target_track_id)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Source or target track does not exist.",
+        )
+
     job, should_dispatch = create_or_reuse_bridge_job(db, payload, settings)
 
     if should_dispatch:

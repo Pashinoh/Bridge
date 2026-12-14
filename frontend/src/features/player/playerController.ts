@@ -23,6 +23,7 @@ import {
   classifySeekIntent,
   type EndReason,
   isBridgeAssetValidForPair,
+  resolveConsumedBlobCleanup,
   resolveNextTrackIndex,
   resolvePreviousTrackIndex,
   resolveTrackStreamUrl,
@@ -448,16 +449,22 @@ class PlaybackRuntimeController {
           }));
         }
 
-        const staleBlob = usePlayerFeatureStore.getState().prebufferedBlobUrl;
+        const consumedBlob = usePlayerFeatureStore.getState().prebufferedBlobUrl;
         await this.engine.crossfadeTo(resolveAssetUrl(targetUrl), "song", fadeSecs, () => {
           this.transitioningToBridge = false;
-          if (staleBlob && staleBlob.startsWith("blob:")) {
-            URL.revokeObjectURL(staleBlob);
+          const cleanup = resolveConsumedBlobCleanup(
+            usePlayerFeatureStore.getState().prebufferedBlobUrl,
+            consumedBlob,
+          );
+          if (cleanup.revokeUrl) {
+            URL.revokeObjectURL(cleanup.revokeUrl);
           }
-          usePlayerFeatureStore.setState({
-            prebufferedBlobUrl: null,
-            prebufferedAssetId: null,
-          });
+          if (cleanup.clearStoredBlob) {
+            usePlayerFeatureStore.setState({
+              prebufferedBlobUrl: null,
+              prebufferedAssetId: null,
+            });
+          }
           usePlayerStore.setState({
             currentTrack: targetTrack,
             playbackState: "PLAYING_SONG",
@@ -529,20 +536,26 @@ class PlaybackRuntimeController {
       activeBridgeAsset: null,
     });
 
-    const staleBlob = usePlayerFeatureStore.getState().prebufferedBlobUrl;
+    const consumedBlob = usePlayerFeatureStore.getState().prebufferedBlobUrl;
     await this.engine.crossfadeTo(
       resolveAssetUrl(targetUrl),
       "song",
       fadeSeconds,
       () => {
         this.transitioningToNextSong = false;
-        if (staleBlob && staleBlob.startsWith("blob:")) {
-          URL.revokeObjectURL(staleBlob);
+        const cleanup = resolveConsumedBlobCleanup(
+          usePlayerFeatureStore.getState().prebufferedBlobUrl,
+          consumedBlob,
+        );
+        if (cleanup.revokeUrl) {
+          URL.revokeObjectURL(cleanup.revokeUrl);
         }
-        usePlayerFeatureStore.setState({
-          prebufferedBlobUrl: null,
-          prebufferedAssetId: null,
-        });
+        if (cleanup.clearStoredBlob) {
+          usePlayerFeatureStore.setState({
+            prebufferedBlobUrl: null,
+            prebufferedAssetId: null,
+          });
+        }
       },
       startTimeSeconds,
     );

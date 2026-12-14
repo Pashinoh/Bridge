@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import threading
 import time
 from collections import defaultdict, deque
@@ -41,11 +42,23 @@ upload_rate_limiter = SlidingWindowRateLimiter(max_requests=30, window_seconds=6
 bridge_job_rate_limiter = SlidingWindowRateLimiter(max_requests=60, window_seconds=60.0)
 
 
+def _trusted_proxy_hosts() -> set[str]:
+    """Peers allowed to declare the real client IP through X-Forwarded-For."""
+    return {
+        host.strip()
+        for host in os.getenv("TRUSTED_PROXY_HOSTS", "").split(",")
+        if host.strip()
+    }
+
+
 def _client_key(request: Request) -> str:
-    forwarded = request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
-    if forwarded:
-        return forwarded
-    return request.client.host if request.client else "unknown"
+    """Identify the caller by socket peer; only a configured proxy may set X-Forwarded-For."""
+    peer = request.client.host if request.client else "unknown"
+    if peer in _trusted_proxy_hosts():
+        forwarded = request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
+        if forwarded:
+            return forwarded
+    return peer
 
 
 def rate_limit_uploads(request: Request) -> None:
