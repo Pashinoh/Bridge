@@ -9,6 +9,7 @@ from pathlib import Path
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, Response, UploadFile, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from sqlalchemy import inspect, select
 from sqlalchemy.orm import Session, joinedload
@@ -113,7 +114,10 @@ async def upload_audio_asset(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Uploaded audio file is empty.")
 
     checksum = sha256.hexdigest()
-    meta = probe_audio_metadata(abs_path)
+    track_id = uuid.uuid4()
+    # FFmpeg/librosa work is blocking: keep it off the event loop so one upload cannot stall every request.
+    meta = await run_in_threadpool(probe_audio_metadata, abs_path)
+    analysis_result = await run_in_threadpool(analyze_segment, abs_path, str(track_id), checksum[:16])
 
     fallback_title = Path(raw_filename).stem.replace("_", " ").replace("-", " ").strip() or "Untitled Track"
     resolved_title = (title or meta.get("title") or fallback_title).strip()[:255] or "Untitled Track"
@@ -122,6 +126,7 @@ async def upload_audio_asset(
     duration_ms = int(meta.get("duration_ms") or 0)
 
     track = Track(
+        id=track_id,
         title=resolved_title,
         artist=resolved_artist,
         album=resolved_album,
@@ -144,7 +149,6 @@ async def upload_audio_asset(
     db.add(asset)
     db.flush()
 
-    analysis_result = analyze_segment(abs_path, str(track.id), checksum[:16])
     persist_analysis_result(db, track.id, analysis_result)
     db.commit()
 
