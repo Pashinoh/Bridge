@@ -142,3 +142,29 @@ def test_bridge_job_rejects_unknown_tracks(tmp_path: Path) -> None:
             assert client.get("/api/v1/bridge/jobs").json() == []
     finally:
         app.dependency_overrides.clear()
+
+
+def test_rate_limit_ignores_forwarded_header_from_untrusted_peer(monkeypatch) -> None:
+    """X-Forwarded-For may only set the rate-limit key when the peer is a configured proxy."""
+    from starlette.requests import Request
+
+    from backend.core import rate_limit
+
+    def make_request(peer: str, forwarded: str | None) -> Request:
+        headers = [(b"x-forwarded-for", forwarded.encode())] if forwarded else []
+        return Request(
+            {
+                "type": "http",
+                "method": "GET",
+                "path": "/",
+                "headers": headers,
+                "client": (peer, 1234),
+            }
+        )
+
+    monkeypatch.delenv("TRUSTED_PROXY_HOSTS", raising=False)
+    assert rate_limit._client_key(make_request("10.0.0.1", "203.0.113.9")) == "10.0.0.1"
+
+    monkeypatch.setenv("TRUSTED_PROXY_HOSTS", "10.0.0.1")
+    assert rate_limit._client_key(make_request("10.0.0.1", "203.0.113.9")) == "203.0.113.9"
+    assert rate_limit._client_key(make_request("10.0.0.2", "203.0.113.9")) == "10.0.0.2"
