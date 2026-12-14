@@ -114,3 +114,31 @@ def test_upload_analysis_does_not_block_the_event_loop(tmp_path: Path, monkeypat
     finally:
         release_analysis.set()
         app.dependency_overrides.clear()
+
+
+def test_bridge_job_rejects_unknown_tracks(tmp_path: Path) -> None:
+    """A job for a track that does not exist is rejected instead of queued as a phantom job."""
+    unknown = "11111111-1111-1111-1111-111111111111"
+    other = "22222222-2222-2222-2222-222222222222"
+
+    try:
+        with _make_full_test_client(tmp_path) as client:
+            response = client.post(
+                "/api/v1/bridge/jobs",
+                json={"source_track_id": unknown, "target_track_id": other},
+            )
+            assert response.status_code == 404
+            assert client.get("/api/v1/bridge/jobs").json() == []
+
+            source = client.post(
+                "/api/v1/library/tracks",
+                json={"title": "Known Source", "duration_ms": 1000},
+            ).json()["id"]
+            accepted = client.post(
+                "/api/v1/bridge/jobs",
+                json={"source_track_id": source, "target_track_id": other},
+            )
+            assert accepted.status_code == 404
+            assert client.get("/api/v1/bridge/jobs").json() == []
+    finally:
+        app.dependency_overrides.clear()
