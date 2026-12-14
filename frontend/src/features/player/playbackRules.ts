@@ -153,6 +153,20 @@ export function isBridgeAssetValidForPair(
   );
 }
 
+/**
+ * A finished fade releases the blob it consumed, but must not clobber a newer
+ * pre-buffer that replaced it while the fade was running.
+ */
+export function resolveConsumedBlobCleanup(
+  storedBlobUrl: string | null,
+  consumedBlobUrl: string | null,
+): { revokeUrl: string | null; clearStoredBlob: boolean } {
+  return {
+    revokeUrl: consumedBlobUrl && consumedBlobUrl.startsWith("blob:") ? consumedBlobUrl : null,
+    clearStoredBlob: storedBlobUrl === consumedBlobUrl,
+  };
+}
+
 export interface BridgeTriggerCheckInput {
   autoplay: boolean;
   repeatMode: RepeatMode;
