@@ -11,6 +11,7 @@ build/
 .cache/
 .turbo/
 .eslintcache
+*.tsbuildinfo
 coverage/
 playwright-report/
 test-results/
@@ -51,6 +52,7 @@ secrets/
 # Runtime data and generated media
 /data/
 /storage/
+/storage_local/
 /uploads/
 /generated/
 /artifacts/
@@ -74,6 +76,7 @@ desktop.ini
 
 # Local tooling indexes and OpenSpec artifacts
 /.codegraph/
+/.playwright-mcp/
 /openspec/
 
 # BEGIN oh-my-opencode-slim worktrees
